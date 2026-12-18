@@ -1,6 +1,8 @@
-# fstcheck
+# Norma
 
-`fstcheck` keeps a private F* IDE worker for feedback on one standalone `.fst` file. Each request checks a full-file snapshot. It is not a watcher, an LSP server, or a replacement for project verification. The verified F* fold is extracted and linked into the native executable; OCaml handles process, socket, JSON, and filesystem boundaries.
+Norma is an opinionated toolkit for F* development, named after the constellation. Its first command, `norma check`, gives developers and coding agents fast verification feedback between edits. Formatting and linting are planned, not yet implemented.
+
+`norma check` keeps a private F* worker alive across shell commands. Every check sends a fresh snapshot of one standalone `.fst` file. Use `norma check FILE --clean` to verify it independently before running the project's normal build.
 
 ## Build and demo
 
@@ -8,17 +10,17 @@ Use Nix with flakes enabled. Run `nix develop` or, with direnv hooked into your 
 
 ```sh
 make
-./fstcheck doctor
-./fstcheck fixtures/Rules.fst
-./fstcheck fixtures/Rules.fst --clean
-./fstcheck status
-./fstcheck stop
+./norma doctor
+./norma check fixtures/Rules.fst
+./norma check fixtures/Rules.fst --clean
+./norma status
+./norma stop
 make demo
 ```
 
 Add `--json` to either check for structured output; `--clean` and `--json` can appear in either order after the file. Text output gives a short success or diagnostics. JSON includes the verdict, canonical path, snapshot SHA-256 and structured diagnostics; warm checks also report request ID, worker PID and generation, and timings. Exit status is 0 for compiler acceptance, 1 for rejection, and 2 for inconclusive results such as stale snapshots, unavailable services, compiler or solver startup failures, or timeouts. A stale result means the file or resolution of the supplied path changed during checking; run another check on the desired bytes. A transport failure after a request may have been sent is not retried automatically.
 
-The first shorthand check starts the service only if it is absent. Concurrent cold clients converge on one service; it rejects checks for a different target. After ten minutes without a request, the service exits and reaps its worker; a running request is never expired, and the next shorthand check starts a new service. `--clean` runs a fresh non-IDE compiler on a temporary copy of the captured bytes, confirms the original file still matches before reporting a verdict, and neither starts nor changes the warm service. `doctor` independently probes the compiler version, solver, IDE protocol and private runtime without connecting to the service. It reports actionable failures and exits 0 if all checks pass, otherwise 2; add `--json` for structured results. For scripts, `start FILE`, `check FILE --json`, `status` and `stop` remain available. Run `make test` for the suite or `make demo` for a demonstration.
+The first check starts the service only if it is absent. Concurrent cold clients converge on one service; it rejects checks for a different target. After ten minutes without a request, the service exits and reaps its worker; a running request is never expired, and the next check starts a new service. `--clean` runs a fresh non-IDE compiler on a temporary copy of the captured bytes, confirms the original file still matches before reporting a verdict, and neither starts nor changes the warm service. `doctor` independently probes the compiler version, solver, IDE protocol and private runtime without connecting to the service. It reports actionable failures and exits 0 if all checks pass, otherwise 2; add `--json` for structured results. For scripts, `start FILE`, `check FILE --no-start --json`, `status` and `stop` remain available. Run `make test` for the suite or `make demo` for a demonstration.
 
 ## Scope and safety
 
@@ -26,14 +28,14 @@ This prototype assumes one trusted Linux project, one standalone UTF-8 `.fst` ta
 
 The per-user, per-project local service serializes checks. It uses F* IDE protocol v3 `full-buffer` and treats a finished event—not a response or fragment count—as the completion boundary. Failures remain sticky. Protocol errors, malformed or truncated output, worker exit, and timeout fail closed; the affected worker is discarded rather than returning partial success. Diagnostics are forwarded from F*, and may contain source ranges and error codes.
 
-`FSTCHECK_FSTAR` chooses the verifier executable (default `fstar.exe`) and `FSTCHECK_TIMEOUT_MS` sets the timeout in milliseconds (100–600000, default 120000). `FSTCHECK_IDLE_TIMEOUT_MS` sets service idle time in milliseconds (100–86400000, default 600000). Set them before starting the service; clean checks and doctor read their applicable settings for each invocation. Doctor limits each compiler probe to the smaller of `FSTCHECK_TIMEOUT_MS` and ten seconds. The override executes the named program directly, not through a shell; use only a trusted executable. Deadlines and timings use the system wall clock, so clock adjustments can affect them.
+`NORMA_FSTAR` chooses the verifier executable (default `fstar.exe`) and `NORMA_TIMEOUT_MS` sets the timeout in milliseconds (100–600000, default 120000). `NORMA_IDLE_TIMEOUT_MS` sets service idle time in milliseconds (100–86400000, default 600000). Set them before starting the service; clean checks and doctor read their applicable settings for each invocation. Doctor limits each compiler probe to the smaller of `NORMA_TIMEOUT_MS` and ten seconds. The override executes the named program directly, not through a shell; use only a trusted executable. Deadlines and timings use the system wall clock, so clock adjustments can affect them.
 
 ## Proof and trust boundary
 
-`make verify` checks `Fold.fst` with `--report_assumes error`. The lemmas show failure is sticky, a finish cannot turn failure into success, entering the reread phase requires a matching running request with no open fragment, and entering success requires a matching reread of the original source. The extracted fold chooses when to reread or discard.
+`make verify` checks [src/check/Fold.fst](src/check/Fold.fst) with `--report_assumes error`. The lemmas show failure is sticky, a finish cannot turn failure into success, entering the reread phase requires a matching running request with no open fragment, and entering success requires a matching reread of the original source. The extracted fold chooses when to reread or discard.
 
 These are transition proofs, not a proof of the verifier or the Unix service. They assume the OCaml adapter faithfully decodes IDs, severities and fragments, sends the same bytes it read, binds the reread to the active request, isolates worker streams, and performs the requested actions. F*, Z3, extraction, OCaml and the OS are trusted. A write after the final read can still supersede the result.
 
 ## License
 
-fstcheck is licensed under the [Apache License, Version 2.0](LICENSE). The upstream F* test corpus and third-party runtime components retain their own licenses.
+Norma is licensed under the [Apache License, Version 2.0](LICENSE). The upstream F* test corpus and third-party runtime components retain their own licenses.

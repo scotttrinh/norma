@@ -10,20 +10,20 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fstcheck'
+CLI = ROOT / 'norma'
 VALID = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[0])['args']['code']
 
 
 class IdleShutdown(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='fstcheck-idle-')
+        self.temp = tempfile.TemporaryDirectory(prefix='norma-idle-')
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.target = self.work / 'Rules.fst'
         self.target.write_text(VALID)
         self.env = os.environ.copy()
-        self.env.update(FSTCHECK_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'), FSTCHECK_TIMEOUT_MS='3000',
-                        FSTCHECK_IDLE_TIMEOUT_MS='500', FSTCHECK_FAKE_LOG=str(self.work / 'log'))
+        self.env.update(NORMA_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'), NORMA_TIMEOUT_MS='3000',
+                        NORMA_IDLE_TIMEOUT_MS='500', NORMA_FAKE_LOG=str(self.work / 'log'))
         self.addCleanup(lambda: self.run_cli('stop'))
 
     def run_cli(self, *args):
@@ -40,19 +40,19 @@ class IdleShutdown(unittest.TestCase):
             time.sleep(.05)
         self.fail(f'worker {pid} was not reaped')
 
-    def test_idle_worker_is_reaped_and_shorthand_restarts(self):
-        first = self.run_cli('Rules.fst', '--json')
+    def test_idle_worker_is_reaped_and_check_restarts(self):
+        first = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         pid = json.loads(first.stdout)['worker_pid']
         self.assert_reaped(pid)
         self.assertEqual(self.run_cli('status').returncode, 2)
-        second = self.run_cli('Rules.fst', '--json')
+        second = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertNotEqual(json.loads(second.stdout)['worker_pid'], pid)
 
     def test_check_longer_than_idle_timeout_finishes_and_resets_deadline(self):
         self.target.write_text(VALID + '// FAKE_DELAY\n')
-        p = self.run_cli('Rules.fst', '--json')
+        p = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         pid = json.loads(p.stdout)['worker_pid']
         status = self.run_cli('status')
@@ -61,15 +61,15 @@ class IdleShutdown(unittest.TestCase):
         self.assert_reaped(pid)
 
     def test_cold_start_waits_for_retiring_service_lock(self):
-        self.env['FSTCHECK_IDLE_TIMEOUT_MS'] = '3000'
-        runtime = (Path('/tmp') / f'fstcheck-{os.getuid()}' /
+        self.env['NORMA_IDLE_TIMEOUT_MS'] = '3000'
+        runtime = (Path('/tmp') / f'norma-{os.getuid()}' /
                    hashlib.sha256(str(self.work.resolve()).encode()).hexdigest())
         runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
         lockpath = runtime / 'lock'
         with open(lockpath, 'w') as lock:
             os.chmod(lockpath, 0o600)
             fcntl.lockf(lock, fcntl.LOCK_EX)
-            proc = subprocess.Popen([str(CLI), 'Rules.fst', '--json'], cwd=self.work, env=self.env,
+            proc = subprocess.Popen([str(CLI), 'check', 'Rules.fst', '--json'], cwd=self.work, env=self.env,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 time.sleep(.4)
@@ -84,8 +84,8 @@ class IdleShutdown(unittest.TestCase):
                     proc.communicate()
 
     def test_contended_startup_is_bounded_without_sending_check(self):
-        self.env['FSTCHECK_TIMEOUT_MS'] = '200'
-        runtime = (Path('/tmp') / f'fstcheck-{os.getuid()}' /
+        self.env['NORMA_TIMEOUT_MS'] = '200'
+        runtime = (Path('/tmp') / f'norma-{os.getuid()}' /
                    hashlib.sha256(str(self.work.resolve()).encode()).hexdigest())
         runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
         lockpath = runtime / 'lock'
@@ -93,7 +93,7 @@ class IdleShutdown(unittest.TestCase):
             os.chmod(lockpath, 0o600)
             fcntl.lockf(lock, fcntl.LOCK_EX)
             started = time.monotonic()
-            p = self.run_cli('Rules.fst', '--json')
+            p = self.run_cli('check', 'Rules.fst', '--json')
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertLess(time.monotonic() - started, 3)
             self.assertFalse((self.work / 'log').exists(), 'no check should be sent under contention')
@@ -101,10 +101,10 @@ class IdleShutdown(unittest.TestCase):
     def test_invalid_idle_timeout_is_an_error(self):
         for value in ('0', '-1', 'abc'):
             with self.subTest(value=value):
-                self.env['FSTCHECK_IDLE_TIMEOUT_MS'] = value
+                self.env['NORMA_IDLE_TIMEOUT_MS'] = value
                 p = self.run_cli('start', 'Rules.fst')
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-                self.assertIn('FSTCHECK_IDLE_TIMEOUT_MS', p.stdout + p.stderr)
+                self.assertIn('NORMA_IDLE_TIMEOUT_MS', p.stdout + p.stderr)
 
 
 if __name__ == '__main__':

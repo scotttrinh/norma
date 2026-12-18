@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parent
 source = (root / 'fixtures/Rules.fst').read_bytes()
 with tempfile.TemporaryDirectory() as project:
     def cli(*args):
-        return subprocess.run([root / 'fstcheck', *args], cwd=project, stdout=subprocess.PIPE, text=True, timeout=60)
+        return subprocess.run([root / 'norma', *args], cwd=project, stdout=subprocess.PIPE, text=True, timeout=60)
 
     target = Path(project, 'Rules.fst')
     target.write_bytes(source)

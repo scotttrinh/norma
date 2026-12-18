@@ -7,7 +7,7 @@ source = (Path(__file__).resolve().parents[1] / 'fixtures/Rules.fst').read_bytes
 arch = sys.argv[1]
 container = subprocess.check_output(['docker', 'run', '--init', '--rm', '-d', '--network=none',
     '--platform', 'linux/' + arch, '--user', '10001:10001', '-w', '/tmp',
-    'fstcheck:local-' + arch, 'sleep', 'infinity'], text=True).strip()
+    'norma:local-' + arch, 'sleep', 'infinity'], text=True).strip()
 
 
 def run(*args, data=None, expected=0):
@@ -20,23 +20,23 @@ def run(*args, data=None, expected=0):
 
 try:
     run('sh', '-c', '! command -v ocamlopt && ! command -v make')
-    run('fstcheck', 'doctor', '--json')
+    run('norma', 'doctor', '--json')
     pid = None
     for text, status in [(source, 0), (source.replace(b'then cap', b'then x'), 1), (source, 0)]:
         run('tee', 'Rules.fst', data=text)
-        result = json.loads(run('fstcheck', 'Rules.fst', '--json', expected=status))
+        result = json.loads(run('norma', 'check', 'Rules.fst', '--json', expected=status))
         pid = pid or result['worker_pid']
         if not pid or pid != result['worker_pid'] or (status and 19 not in [d['code'] for d in result['diagnostics']]):
             raise RuntimeError(result)
         print(arch, pid, result['verdict'])
-    run('fstcheck', 'Rules.fst', '--clean')
-    run('fstcheck', 'stop')
+    run('norma', 'check', 'Rules.fst', '--clean')
+    run('norma', 'stop')
     run('test', '!', '-e', f'/proc/{pid}')
-    fold = (Path(__file__).resolve().parents[1] / 'Fold.fst').read_bytes()
+    fold = (Path(__file__).resolve().parents[1] / 'src/check/Fold.fst').read_bytes()
     for snapshot, status in [(fold, 0), (fold + b'\nlet package_probe : n:int{n > 0} = 0\n', 1), (fold, 0)]:
         run('tee', 'Fold.fst', data=snapshot)
-        run('fstcheck', 'Fold.fst', expected=status)
-        run('fstcheck', 'Fold.fst', '--clean', expected=status)
-    run('fstcheck', 'stop')
+        run('norma', 'check', 'Fold.fst', expected=status)
+        run('norma', 'check', 'Fold.fst', '--clean', expected=status)
+    run('norma', 'stop')
 finally:
     subprocess.run(['docker', 'stop', '-t', '1', container], check=True)

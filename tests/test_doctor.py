@@ -12,21 +12,21 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(os.environ.get('FSTCHECK_CLI', ROOT / 'fstcheck')).resolve()
+CLI = Path(os.environ.get('NORMA_CLI', ROOT / 'norma')).resolve()
 VALID = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[0])['args']['code']
 
 
 class DoctorCLI(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='fstcheck-doctor-')
+        self.temp = tempfile.TemporaryDirectory(prefix='norma-doctor-')
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         (self.work / 'Rules.fst').write_text(VALID)
         self.env = os.environ.copy()
         self.env.update(HOME=str(self.work), XDG_RUNTIME_DIR=str(self.work),
-                        FSTCHECK_TIMEOUT_MS='10000')
-        self.env.pop('FSTCHECK_FSTAR', None)
-        self.env.pop('FSTCHECK_FAKE_START', None)
+                        NORMA_TIMEOUT_MS='10000')
+        self.env.pop('NORMA_FSTAR', None)
+        self.env.pop('NORMA_FAKE_START', None)
 
     def run_cli(self, *args):
         return subprocess.run([str(CLI), *args], cwd=self.work, env=self.env,
@@ -56,15 +56,15 @@ class DoctorCLI(unittest.TestCase):
             'with open(' + repr(str(log)) + ", 'a') as f:\n"
             "    f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:]}) + '\\n')\n"
             + ("if '--locate_z3' in sys.argv:\n"
-               "    print('/nonexistent/fstcheck-missing-z3')\n"
+               "    print('/nonexistent/norma-missing-z3')\n"
                '    sys.exit(0)\n' if missing_solver else '')
             + 'real = ' + repr(real) + '\n'
-            + ('extra = [\'--smt\', \'/nonexistent/fstcheck-missing-z3\']\n'
+            + ('extra = [\'--smt\', \'/nonexistent/norma-missing-z3\']\n'
                if missing_solver else 'extra = []\n')
             + 'os.execv(real, [real, *extra, *sys.argv[1:]])\n'
         )
         wrapper.chmod(0o755)
-        self.env['FSTCHECK_FSTAR'] = str(wrapper)
+        self.env['NORMA_FSTAR'] = str(wrapper)
         return log
 
     def test_real_toolchain_success_and_human_output(self):
@@ -82,12 +82,12 @@ class DoctorCLI(unittest.TestCase):
         self.assertNotIn('"checks"', human.stdout)
 
     def test_missing_compiler_is_actionable(self):
-        self.env['FSTCHECK_FSTAR'] = str(self.work / 'missing-fstar')
+        self.env['NORMA_FSTAR'] = str(self.work / 'missing-fstar')
         checks = self.doctor(2)
         self.assertFalse(checks['toolchain']['ok'])
         message = checks['toolchain']['message'].lower()
         self.assertRegex(message, r'f\*|fstar|compiler')
-        self.assertRegex(message, r'install|path|fstcheck_fstar|configur')
+        self.assertRegex(message, r'install|path|norma_fstar|configur')
         self.assertEqual(self.run_cli('status').returncode, 2)
 
     def test_missing_solver_is_actionable(self):
@@ -111,7 +111,7 @@ class DoctorCLI(unittest.TestCase):
                            '    time.sleep(120)\n'
                            f'os.execv({real!r}, [{real!r}, *sys.argv[1:]])\n')
         wrapper.chmod(0o755)
-        self.env['FSTCHECK_FSTAR'] = str(wrapper)
+        self.env['NORMA_FSTAR'] = str(wrapper)
         checks = self.doctor(2)
         self.assertTrue(checks['toolchain']['ok'], checks)
         self.assertTrue(checks['solver']['ok'], checks)
@@ -120,19 +120,19 @@ class DoctorCLI(unittest.TestCase):
         self.assertRegex(checks['protocol']['message'].lower(), r'install|support')
 
     def test_invalid_timeout_configuration_is_actionable(self):
-        for name in ('FSTCHECK_TIMEOUT_MS', 'FSTCHECK_IDLE_TIMEOUT_MS'):
+        for name in ('NORMA_TIMEOUT_MS', 'NORMA_IDLE_TIMEOUT_MS'):
             with self.subTest(name=name):
                 self.env[name] = 'invalid'
                 checks = self.doctor(2)
                 self.assertFalse(checks['runtime']['ok'], checks)
                 self.assertIn(name, checks['runtime']['message'])
-                if name == 'FSTCHECK_TIMEOUT_MS':
+                if name == 'NORMA_TIMEOUT_MS':
                     self.env[name] = '10000'
                 else:
                     del self.env[name]
 
     def test_unsafe_runtime_is_actionable(self):
-        runtime = (Path('/tmp') / f'fstcheck-{os.getuid()}' /
+        runtime = (Path('/tmp') / f'norma-{os.getuid()}' /
                    hashlib.sha256(str(self.work.resolve()).encode()).hexdigest())
         runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
         runtime.chmod(0o755)
@@ -145,7 +145,7 @@ class DoctorCLI(unittest.TestCase):
             runtime.chmod(0o700)
 
     def test_doctor_does_not_connect_to_service(self):
-        runtime = (Path('/tmp') / f'fstcheck-{os.getuid()}' /
+        runtime = (Path('/tmp') / f'norma-{os.getuid()}' /
                    hashlib.sha256(str(self.work.resolve()).encode()).hexdigest())
         runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = runtime / 'socket'
@@ -192,13 +192,13 @@ class DoctorCLI(unittest.TestCase):
 
     def test_doctor_does_not_interrupt_an_active_check(self):
         log = self.work / 'active-requests.jsonl'
-        self.env.update(FSTCHECK_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'), FSTCHECK_FAKE_LOG=str(log))
+        self.env.update(NORMA_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'), NORMA_FAKE_LOG=str(log))
         self.addCleanup(lambda: self.run_cli('stop'))
-        first = self.run_cli('Rules.fst', '--json')
+        first = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         pid = json.loads(first.stdout)['worker_pid']
         (self.work / 'Rules.fst').write_text(VALID + '// FAKE_DELAY\n')
-        proc = subprocess.Popen([str(CLI), 'Rules.fst', '--json'], cwd=self.work, env=self.env,
+        proc = subprocess.Popen([str(CLI), 'check', 'Rules.fst', '--json'], cwd=self.work, env=self.env,
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 10
@@ -223,10 +223,10 @@ class DoctorCLI(unittest.TestCase):
 
     def test_doctor_uses_independent_processes_and_leaves_warm_session_untouched(self):
         fake_log = self.work / 'worker-requests.jsonl'
-        self.env.update(FSTCHECK_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'),
-                        FSTCHECK_FAKE_LOG=str(fake_log))
+        self.env.update(NORMA_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'),
+                        NORMA_FAKE_LOG=str(fake_log))
         self.addCleanup(lambda: self.run_cli('stop'))
-        first = self.run_cli('Rules.fst', '--json')
+        first = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         before = json.loads(first.stdout)
         self.assertEqual(before['verdict'], 'verified')
@@ -244,7 +244,7 @@ class DoctorCLI(unittest.TestCase):
         current = json.loads(status.stdout)
         self.assertEqual(current['worker_pid'], before['worker_pid'])
         self.assertEqual(current['generation'], before['generation'])
-        after = self.run_cli('Rules.fst', '--json')
+        after = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(after.returncode, 0, after.stdout + after.stderr)
         after = json.loads(after.stdout)
         self.assertEqual(after['verdict'], 'verified')

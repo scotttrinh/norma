@@ -10,12 +10,12 @@ let hash s = Sha256.(to_hex (string s))
 let max_source = 8 * 1024 * 1024
 let max_line = 16 * 1024 * 1024
 let timeout = lazy (
-  match Sys.getenv_opt "FSTCHECK_TIMEOUT_MS" with
+  match Sys.getenv_opt "NORMA_TIMEOUT_MS" with
   | None -> 120.0
   | Some s ->
       (match int_of_string_opt s with
        | Some n when n >= 100 && n <= 600000 -> float n /. 1000.
-       | _ -> fail "FSTCHECK_TIMEOUT_MS must be between 100 and 600000"))
+       | _ -> fail "NORMA_TIMEOUT_MS must be between 100 and 600000"))
 let get_timeout () = Lazy.force timeout
 
 let ensure_dir path =
@@ -25,7 +25,7 @@ let ensure_dir path =
     fail ("unsafe runtime directory: " ^ path)
 
 let runtime () =
-  let root = Printf.sprintf "/tmp/fstcheck-%d" (Unix.getuid ()) in
+  let root = Printf.sprintf "/tmp/norma-%d" (Unix.getuid ()) in
   ensure_dir root;
   let project = Unix.realpath (Unix.getcwd ()) in
   let dir = Filename.concat root (hash project) in
@@ -142,7 +142,7 @@ type worker = {
 }
 
 let executable () =
-  let name = Option.value (Sys.getenv_opt "FSTCHECK_FSTAR") ~default:"fstar.exe" in
+  let name = Option.value (Sys.getenv_opt "NORMA_FSTAR") ~default:"fstar.exe" in
   let candidates = if String.contains name '/' then [name] else
     List.map (fun d -> Filename.concat d name)
       (String.split_on_char ':' (Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin")) in
@@ -357,12 +357,12 @@ let describe_exception = function
   | e -> Printexc.to_string e
 
 let idle_timeout () =
-  match Sys.getenv_opt "FSTCHECK_IDLE_TIMEOUT_MS" with
+  match Sys.getenv_opt "NORMA_IDLE_TIMEOUT_MS" with
   | None -> 600.
   | Some s ->
       (match int_of_string_opt s with
        | Some n when n >= 100 && n <= 86400000 -> float n /. 1000.
-       | _ -> fail "FSTCHECK_IDLE_TIMEOUT_MS must be between 100 and 86400000")
+       | _ -> fail "NORMA_IDLE_TIMEOUT_MS must be between 100 and 86400000")
 
 let serve project dir socket lock path ready idle =
   let exe = executable () in
@@ -498,7 +498,7 @@ let start_service project dir socket lock path =
         else if now () < deadline then attempt () else result
   in attempt ()
 
-let shorthand_check project dir socket lock path =
+let auto_check project dir socket lock path =
   let fd =
     try connect socket with
     | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
@@ -591,17 +591,17 @@ let doctor_runtime () =
 let doctor_protocol exe =
   let dir = Clean.temp_dir () in
   Fun.protect ~finally:(fun () -> try Clean.remove_tree dir with _ -> ()) (fun () ->
-    let path = Filename.concat dir "FstcheckDoctor.fst" in
+    let path = Filename.concat dir "NormaDoctor.fst" in
     let oc = open_out path in
-    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module FstcheckDoctor\n");
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module NormaDoctor\n");
     let worker = spawn_worker exe dir path 0 in
     Fun.protect ~finally:(fun () -> stop_worker worker) (fun () ->
       handshake ~limit:(min (get_timeout ()) 10.) worker;
       "F* IDE protocol v3 supports full-buffer"))
 
 let doctor_solver exe =
-  let source = "module FstcheckDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
-  let result = Clean.check ~path:"/tmp/FstcheckDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
+  let source = "module NormaDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
+  let result = Clean.check ~path:"/tmp/NormaDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
       ~executable:exe ~snapshot:(fun _ -> source) in
   match member "verdict" result with
   | `String "verified" -> "F* verified a solver-backed proof"
@@ -620,7 +620,7 @@ let doctor () =
     let ok, message = try true, f () with e -> false, describe_exception e ^ "; " ^ advice in
     name, ok, `Assoc ["ok", `Bool ok; "message", `String message] in
   let checks = [
-    probe "toolchain" "install F* or set FSTCHECK_FSTAR to the compiler executable" (fun () ->
+    probe "toolchain" "install F* or set NORMA_FSTAR to the compiler executable" (fun () ->
       let exe = require_exe () in
       let version = command_output exe ["--version"] (min (get_timeout ()) 10.) in
       exe ^ ": " ^ version);
@@ -632,15 +632,21 @@ let doctor () =
   ok, `Assoc ["verdict", `String (if ok then "ready" else "error");
               "checks", `Assoc (List.map (fun (name, _, detail) -> name, detail) checks)]
 
-let json_output = ref true
+type mode = Auto | Existing | Clean
 
-let main () =
-  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
-  ignore (Unix.umask 0o077);
-  let command = match Array.to_list Sys.argv with
-    | [_; "doctor"] | [_; "doctor"; "--json"] ->
+type command =
+  | Verify of mode * string
+  | Start of string
+  | Status
+  | Stop
+  | Doctor
+
+let run ~json command =
+  let render = if json then output else output_readable in
+  try match command with
+    | Doctor ->
         let ok, result = doctor () in
-        if Array.exists ((=) "--json") Sys.argv then output result
+        if json then output result
         else (match member "checks" result with
           | `Assoc checks -> List.iter (fun (name, check) ->
               let mark = if member "ok" check = `Bool true then "ok" else "error" in
@@ -648,46 +654,35 @@ let main () =
               Printf.printf "%s: %s: %s\n" name mark message) checks
           | _ -> ());
         if ok then 0 else 2
-    | [_; "start"; p] ->
+    | Start p ->
         let project, dir, socket, lock = runtime () in
         let p = target p in
         let result = start_service project dir socket lock p in
         output result;
         if member "verdict" result = `String "ready" then 0 else 2
-    | [_; "check"; p; "--json"] | [_; "check"; "--json"; p] ->
+    | (Status | Stop) as action ->
         let _, _, socket, _ = runtime () in
-        let path = target p in
-        let result = rpc socket (`Assoc ["command", `String "check"; "path", `String path]) in
-        let result = check_caller_path p path result in
-        output result; exit_of_result result
-    | [_; "status"] | [_; "stop"] as args ->
-        let _, _, socket, _ = runtime () in
-        let cmd = List.nth args 1 in
+        let cmd = if action = Stop then "stop" else "status" in
         let result = rpc socket (`Assoc ["command", `String cmd]) in
         output result;
-        if member "verdict" result = `String (if cmd = "stop" then "stopped" else "ready") then 0 else 2
-    | [_; p; "--clean"] | [_; p; "--clean"; "--json"] | [_; p; "--json"; "--clean"] ->
-        json_output := Array.exists ((=) "--json") Sys.argv;
+        if member "verdict" result = `String (if action = Stop then "stopped" else "ready") then 0 else 2
+    | Verify (mode, p) ->
         let path = target p in
-        let source = snapshot path in
-        let result = Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot in
+        let result = match mode with
+          | Clean ->
+              let source = snapshot path in
+              Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot
+          | Existing ->
+              let _, _, socket, _ = runtime () in
+              rpc socket (`Assoc ["command", `String "check"; "path", `String path])
+          | Auto ->
+              let project, dir, socket, lock = runtime () in
+              auto_check project dir socket lock path in
         let result = check_caller_path p path result in
-        (if !json_output then output else output_readable) result;
+        render result;
         exit_of_result result
-    | [_; p] | [_; p; "--json"] when p <> "check" && p <> "start" && not (String.starts_with ~prefix:"-" p) ->
-        json_output := Array.exists ((=) "--json") Sys.argv;
-        let project, dir, socket, lock = runtime () in
-        let path = target p in
-        let result = shorthand_check project dir socket lock path in
-        let result = check_caller_path p path result in
-        (if !json_output then output else output_readable) result;
-        exit_of_result result
-    | _ -> fail "usage: fstcheck FILE [--clean] [--json] | start FILE | check FILE --json | status | stop | doctor [--json]"
-  in command
-
-let () =
-  try exit (main ()) with e ->
+  with e ->
     let message = describe_exception e in
-    prerr_endline ("fstcheck: " ^ message);
-    (if !json_output then output else output_readable) (error message);
-    exit 2
+    prerr_endline ("norma: " ^ message);
+    render (error message);
+    2

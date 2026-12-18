@@ -8,7 +8,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fstcheck'
+CLI = ROOT / 'norma'
 VALID = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[0])['args']['code']
 
 
@@ -16,7 +16,7 @@ class PathIdentity(unittest.TestCase):
     def test_retargeted_file_and_parent_symlinks_are_stale(self):
         for mode in ('warm', 'explicit', 'clean'):
             for kind in ('file', 'parent'):
-                with self.subTest(mode=mode, kind=kind), tempfile.TemporaryDirectory(prefix='fstcheck-link-') as tmp:
+                with self.subTest(mode=mode, kind=kind), tempfile.TemporaryDirectory(prefix='norma-link-') as tmp:
                     work = Path(tmp)
                     a, b = work / 'a', work / 'b'
                     a.mkdir(); b.mkdir()
@@ -27,16 +27,16 @@ class PathIdentity(unittest.TestCase):
                     argument = link.name if kind == 'file' else 'alias/Rules.fst'
                     marker = work / 'ready'
                     env = os.environ.copy()
-                    env['FSTCHECK_TIMEOUT_MS'] = '3000'
-                    env['FSTCHECK_FAKE_LOG'] = str(marker)
-                    args = [str(CLI), argument, '--json']
+                    env['NORMA_TIMEOUT_MS'] = '3000'
+                    env['NORMA_FAKE_LOG'] = str(marker)
+                    args = [str(CLI), 'check', argument, '--json']
                     if mode in ('warm', 'explicit'):
-                        env['FSTCHECK_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
+                        env['NORMA_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
                         if mode == 'explicit':
                             started = subprocess.run([str(CLI), 'start', argument], cwd=work, env=env,
                                                      text=True, capture_output=True, timeout=10)
                             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-                            args.insert(1, 'check')
+                            args.append('--no-start')
                     else:
                         compiler = work / 'compiler'
                         compiler.write_text('#!/usr/bin/env python3\nimport pathlib, time\n'
@@ -44,7 +44,7 @@ class PathIdentity(unittest.TestCase):
                                             'time.sleep(1)\n'
                                             "print('Verified module: Rules\\nAll verification conditions discharged successfully')\n")
                         compiler.chmod(0o755)
-                        env['FSTCHECK_FSTAR'] = str(compiler)
+                        env['NORMA_FSTAR'] = str(compiler)
                         args.append('--clean')
                     proc = subprocess.Popen(args, cwd=work, env=env, text=True,
                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)

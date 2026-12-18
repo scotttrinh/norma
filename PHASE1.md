@@ -1,21 +1,21 @@
-# Phase 1: fstcheck for coding agents
+# Phase 1: norma for coding agents
 
-An agent saves a standalone F* file, runs `fstcheck File.fst` in a new shell, and gets a trustworthy answer about those bytes. No editor, startup command or protocol knowledge required. Before finishing it runs `fstcheck File.fst --clean` and the project's normal verification command.
+An agent saves a standalone F* file, runs `norma check File.fst` in a new shell, and gets a trustworthy answer about those bytes. No editor, startup command or protocol knowledge required. Before finishing it runs `norma check File.fst --clean` and the project's normal verification command.
 
 The baseline on the supplied 300-rule Rules.fst was 21.2 ms median through CLI exit for rule299, 861.1 ms for rule150 and 1721.3 ms for rule0 on Linux arm64. Keep the warm last-rule median below 100 ms on that machine. Correctness takes priority. Don't promise speedups for early edits.
 
 ## 1. Daily-driver CLI
 
-Build and test one behavior at a time. Keep explicit `start`, `check FILE --json`, `status` and `stop` for scripts. The new shorthand is the default for agents.
+Build and test one behavior at a time. Keep explicit `start`, `check FILE --no-start --json`, `status` and `stop` for scripts. `norma check` is the default for agents.
 
-- [x] `fstcheck FILE [--json]` checks first, starting a worker only when the service is absent. Concurrent cold clients converge on one worker. Never retry a request after an ambiguous send. Reject a different target. Recover from a dead worker on the next request.
-- [x] `fstcheck FILE --clean [--json]` verifies independently with a fresh non-IDE compiler, even without a service. Check identical bytes, confirm the disk snapshot before returning and leave any warm worker untouched. Do not interpret compiler startup failure or timeout as proof failure.
+- [x] `norma check FILE [--json]` checks first, starting a worker only when the service is absent. Concurrent cold clients converge on one worker. Never retry a request after an ambiguous send. Reject a different target. Recover from a dead worker on the next request.
+- [x] `norma check FILE --clean [--json]` verifies independently with a fresh non-IDE compiler, even without a service. Check identical bytes, confirm the disk snapshot before returning and leave any warm worker untouched. Do not interpret compiler startup failure or timeout as proof failure.
 - [x] Print one short success line or located diagnostics with error code, obligation and context. Keep full structured diagnostics in JSON. Exit 0 for accepted, 1 for rejected, 2 for inconclusive. No stale success.
 - [x] Reap idle workers after ten minutes by default. Make the timeout configurable. Never expire an active check. `doctor` reports toolchain, solver, protocol and runtime problems with actionable messages.
 - [x] Package a native CLI for Linux arm64 and x86_64 with pinned runtime requirements. Smoke test each in a clean sandbox without build tools. Check that separate shell commands retain the same PID. Document a persistent-process fallback for sandboxes that kill background children.
 - [x] Ship concise agent instructions. Dogfood changes to Fold.fst with the installed CLI, then run clean verification and the full test suite. Record wall time and memory on the supplied fixture.
 
-Start differential testing here. The first build slice covers shorthand, readable output, independent clean checks and a public edit-sequence test. It does not require a new daemon protocol.
+Start differential testing here. The first build slice covers automatic startup, readable output, independent clean checks and a public edit-sequence test. It does not require a new daemon protocol.
 
 ## 2. Correctness gate
 

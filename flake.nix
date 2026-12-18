@@ -1,5 +1,5 @@
 {
-  description = "fstcheck development environment";
+  description = "norma development environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 

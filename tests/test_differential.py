@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fstcheck'
+CLI = ROOT / 'norma'
 
 
 class Differential(unittest.TestCase):
@@ -21,11 +21,11 @@ class Differential(unittest.TestCase):
         edits = [('initial', base, 0), ('body', body, 0), ('broken body', broken, 1),
                  ('undo', body, 0), ('signature', signature, 1), ('syntax', syntax, 1),
                  ('undo to initial', base, 0), ('redo broken', broken, 1), ('repair', base, 0)]
-        with tempfile.TemporaryDirectory(prefix='fstcheck-differential-') as temp:
+        with tempfile.TemporaryDirectory(prefix='norma-differential-') as temp:
             work = Path(temp)
             env = os.environ.copy()
-            env.pop('FSTCHECK_FSTAR', None)
-            env.pop('FSTCHECK_FAKE_START', None)
+            env.pop('NORMA_FSTAR', None)
+            env.pop('NORMA_FAKE_START', None)
             def run(*args):
                 return subprocess.run([str(CLI), *args], cwd=work, env=env,
                                       text=True, capture_output=True, timeout=180)
@@ -33,8 +33,8 @@ class Differential(unittest.TestCase):
                 for name, source, expected in edits:
                     with self.subTest(edit=name):
                         (work / 'Rules.fst').write_text(source)
-                        warm = run('Rules.fst', '--json')
-                        clean = run('Rules.fst', '--json', '--clean')
+                        warm = run('check', 'Rules.fst', '--json')
+                        clean = run('check', 'Rules.fst', '--json', '--clean')
                         self.assertEqual(warm.returncode, expected, warm.stdout + warm.stderr)
                         self.assertEqual(clean.returncode, expected, clean.stdout + clean.stderr)
                         warm_result, clean_result = json.loads(warm.stdout), json.loads(clean.stdout)

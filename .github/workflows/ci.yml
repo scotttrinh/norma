@@ -41,7 +41,7 @@ jobs:
           jq -c 'select(.summary)' benchmark.jsonl
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: fstcheck-benchmark
+          name: norma-benchmark
           path: benchmark.jsonl
           if-no-files-found: error
           retention-days: 30

@@ -10,14 +10,14 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(os.environ.get('FSTCHECK_CLI', ROOT / 'fstcheck')).resolve()
+CLI = Path(os.environ.get('NORMA_CLI', ROOT / 'norma')).resolve()
 VALID = 'module CleanCase\nlet answer : nat = 1\n'
 INVALID = 'module CleanCase\nlet answer : nat = -1\n'
 
 
 class CleanCLI(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='fstcheck-clean-')
+        self.temp = tempfile.TemporaryDirectory(prefix='norma-clean-')
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.target = self.work / 'CleanCase.fst'
@@ -25,15 +25,15 @@ class CleanCLI(unittest.TestCase):
         self.env = os.environ.copy()
         self.env['HOME'] = str(self.work)
         self.env['XDG_RUNTIME_DIR'] = str(self.work)
-        self.env['FSTCHECK_TIMEOUT_MS'] = '1000'
-        self.env.pop('FSTCHECK_FSTAR', None)
+        self.env['NORMA_TIMEOUT_MS'] = '1000'
+        self.env.pop('NORMA_FSTAR', None)
 
     def run_cli(self, *args):
         return subprocess.run([str(CLI), *args], cwd=self.work, env=self.env,
                               text=True, capture_output=True, timeout=15)
 
     def clean(self, expected):
-        p = self.run_cli('CleanCase.fst', '--clean', '--json')
+        p = self.run_cli('check', 'CleanCase.fst', '--clean', '--json')
         self.assertEqual(p.returncode, expected, p.stdout + p.stderr)
         result = json.loads(p.stdout)
         self.assertEqual(result['verdict'], {0: 'verified', 1: 'failed'}.get(expected, 'error'))
@@ -45,23 +45,23 @@ class CleanCLI(unittest.TestCase):
         self.marker.unlink(missing_ok=True)
         path.write_text('#!/usr/bin/env python3\nimport pathlib\npathlib.Path(' + repr(str(self.marker)) + ').touch()\n' + body)
         path.chmod(0o755)
-        self.env['FSTCHECK_FSTAR'] = str(path)
+        self.env['NORMA_FSTAR'] = str(path)
 
     def test_clean_without_service_and_missing_compiler(self):
-        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
-        p = self.run_cli('CleanCase.fst', '--json', '--clean')
+        self.env['NORMA_TIMEOUT_MS'] = '30000'
+        p = self.run_cli('check', 'CleanCase.fst', '--json', '--clean')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.run_cli('status').returncode, 2)
-        self.env['FSTCHECK_FSTAR'] = str(self.work / 'missing-compiler')
-        p = self.run_cli('CleanCase.fst', '--clean', '--json')
+        self.env['NORMA_FSTAR'] = str(self.work / 'missing-compiler')
+        p = self.run_cli('check', 'CleanCase.fst', '--clean', '--json')
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertNotIn(json.loads(p.stdout)['verdict'], ('verified', 'failed'))
         self.assertEqual(self.run_cli('status').returncode, 2)
 
     def test_readable_diagnostic_has_code_location_obligation_and_context(self):
-        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
+        self.env['NORMA_TIMEOUT_MS'] = '30000'
         self.target.write_text(INVALID)
-        p = self.run_cli('CleanCase.fst', '--clean')
+        p = self.run_cli('check', 'CleanCase.fst', '--clean')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('CleanCase.fst:', p.stdout)
         self.assertIn('19', p.stdout)
@@ -70,7 +70,7 @@ class CleanCLI(unittest.TestCase):
         self.assertNotIn('"verdict"', p.stdout)
 
     def test_real_compiler_accepts_rejects_and_preserves_locations(self):
-        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
+        self.env['NORMA_TIMEOUT_MS'] = '30000'
         temp_link = self.work / 'temp-link'
         temp_link.symlink_to(self.work, target_is_directory=True)
         self.env['TMPDIR'] = str(temp_link)
@@ -96,7 +96,7 @@ class CleanCLI(unittest.TestCase):
 
     def test_missing_solver_is_inconclusive(self):
         self.target.write_text(INVALID)
-        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
+        self.env['NORMA_TIMEOUT_MS'] = '30000'
         fstar = shutil.which('fstar.exe')
         self.assertIsNotNone(fstar, 'real F* is required for this regression')
         self.stub('import os, sys\n'
@@ -128,7 +128,7 @@ class CleanCLI(unittest.TestCase):
                   "sys.stderr.write('Verified module: CleanCase\\nAll verification conditions discharged successfully\\n')\n")
         ready = self.work / 'ready'
         self.env['READY'] = str(ready)
-        proc = subprocess.Popen([str(CLI), 'CleanCase.fst', '--clean', '--json'], cwd=self.work,
+        proc = subprocess.Popen([str(CLI), 'check', 'CleanCase.fst', '--clean', '--json'], cwd=self.work,
                                 env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic() + 5
         while not ready.exists() and time.monotonic() < deadline and proc.poll() is None:
@@ -148,7 +148,7 @@ class CleanCLI(unittest.TestCase):
                   "sys.exit(1)\n")
         ready = self.work / 'ready'
         self.env['READY'] = str(ready)
-        proc = subprocess.Popen([str(CLI), 'CleanCase.fst', '--clean', '--json'], cwd=self.work,
+        proc = subprocess.Popen([str(CLI), 'check', 'CleanCase.fst', '--clean', '--json'], cwd=self.work,
                                 env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 5
@@ -177,13 +177,13 @@ class CleanCLI(unittest.TestCase):
     def test_clean_does_not_touch_warm_worker(self):
         requests = [json.loads(line) for line in (ROOT / 'fixtures/requests').read_text().splitlines()]
         (self.work / 'Rules.fst').write_text(requests[0]['args']['code'])
-        self.env['FSTCHECK_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
+        self.env['NORMA_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
         self.addCleanup(lambda: self.run_cli('stop'))
-        started = self.run_cli('Rules.fst', '--json')
+        started = self.run_cli('check', 'Rules.fst', '--json')
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         pid = json.loads(started.stdout)['worker_pid']
-        self.env.pop('FSTCHECK_FSTAR')
-        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
+        self.env.pop('NORMA_FSTAR')
+        self.env['NORMA_TIMEOUT_MS'] = '30000'
         self.clean(0)
         status = self.run_cli('status')
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)

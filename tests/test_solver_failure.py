@@ -7,24 +7,24 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fstcheck'
+CLI = ROOT / 'norma'
 
 
 class SolverFailure(unittest.TestCase):
     def test_missing_solver_is_inconclusive(self):
-        with tempfile.TemporaryDirectory(prefix='fstcheck-no-solver-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='norma-no-solver-') as tmp:
             work = Path(tmp)
             (work / 'Rules.fst').write_text((ROOT / 'fixtures/Rules.fst').read_text())
             wrapper = work / 'fstar-wrapper'
             wrapper.write_text('#!/bin/sh\nexec fstar.exe --smt /nonexistent "$@"\n')
             wrapper.chmod(0o755)
             env = os.environ.copy()
-            env['FSTCHECK_FSTAR'] = str(wrapper)
-            env['FSTCHECK_TIMEOUT_MS'] = '10000'
+            env['NORMA_FSTAR'] = str(wrapper)
+            env['NORMA_TIMEOUT_MS'] = '10000'
             try:
                 for flags in (('--json',), ('--clean', '--json')):
                     with self.subTest(flags=flags):
-                        p = subprocess.run([str(CLI), 'Rules.fst', *flags], cwd=work, env=env,
+                        p = subprocess.run([str(CLI), 'check', 'Rules.fst', *flags], cwd=work, env=env,
                                            text=True, capture_output=True, timeout=25)
                         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                         result = json.loads(p.stdout)

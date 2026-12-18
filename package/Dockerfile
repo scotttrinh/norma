@@ -15,11 +15,12 @@ FROM base AS build
 RUN apt-get update && apt-get install -y make ocaml-findlib ocaml libyojson-ocaml-dev libsha-ocaml-dev libzarith-ocaml-dev
 COPY --from=compiler /opt/fstar /opt/fstar
 WORKDIR /src
-COPY Makefile Fold.fst clean.ml daemon.ml ./
-RUN make fstcheck
+COPY Makefile ./
+COPY src/ src/
+RUN make norma
 
 FROM base AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libgmp10 libzstd1 && rm -rf /var/lib/apt/lists/*
 COPY --from=compiler /opt/fstar /opt/fstar
-COPY --from=build /src/fstcheck /usr/local/bin/fstcheck
+COPY --from=build /src/norma /usr/local/bin/norma
 WORKDIR /work

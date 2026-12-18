@@ -1,6 +1,12 @@
-# What authorizes a pass?
+# Norma command layout
 
-Run `fstcheck start Rules.fst`, then `fstcheck check Rules.fst --json` after each save. `fstcheck stop` ends the session. The caller never interprets progress events.
+[src/main.ml](src/main.ml) owns argument parsing, help and command dispatch. The checker lives in [src/check/](src/check/): `check.ml` owns the service and F* IDE adapter, `clean.ml` runs independent verification, and `Fold.fst` proves the verdict rules. The build extracts Fold into `build/` and links one `norma` executable.
+
+Future `norma format` and `norma lint` implementations belong alongside `src/check/`. They should not need to start an F* worker just to parse a command. Share source locations or diagnostic rendering once a second command needs them.
+
+## What authorizes a pass?
+
+Run `norma start Rules.fst`, then `norma check Rules.fst --json` after each save. `norma stop` ends the session. The caller never interprets progress events.
 
 The fourth query in `fixtures/events` reuses two fragments without a response. The fifth reuses the same fragments before reporting a syntax error. Returning on either fragment would give a false green.
 

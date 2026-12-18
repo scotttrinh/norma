@@ -7,11 +7,11 @@ git submodule update --init --depth 1 corpus/FStar
 make test
 python3 tests/dogfood.py
 python3 tests/corpus.py
-python3 bench.py fixtures/workload/Rules.fst > /tmp/fstcheck-benchmark.jsonl
+python3 bench.py fixtures/workload/Rules.fst > /tmp/norma-benchmark.jsonl
 zizmor --offline .github/workflows
 ```
 
-The [workflow](.github/workflows/ci.yml) runs on pull requests, pushes to `main` and manual dispatch. It checks proofs, tests the CLI, compares upstream examples and measures all 26 benchmark snapshots. A verdict disagreement fails the job. Download `fstcheck-benchmark` from the run for raw JSON Lines and summaries. Compare timing trends on similar hardware rather than applying a local latency threshold to hosted runners.
+The [workflow](.github/workflows/ci.yml) runs on pull requests, pushes to `main` and manual dispatch. It checks proofs, tests the CLI, compares upstream examples and measures all 26 benchmark snapshots. A verdict disagreement fails the job. Download `norma-benchmark` from the run for raw JSON Lines and summaries. Compare timing trends on similar hardware rather than applying a local latency threshold to hosted runners.
 
 When changing an action, select its release tag, regenerate `.github/workflows/actions.lock` with [gh actions-lock](https://github.com/github/gh-actions-lock), review the SHA changes, then run `gh actions-lock --verify` and `zizmor --offline .github/workflows`. The workflow verifies the lock before entering the Nix environment.
 

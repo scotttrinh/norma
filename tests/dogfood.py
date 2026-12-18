@@ -6,8 +6,8 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-cli = os.environ.get('FSTCHECK_CLI', str(root / 'fstcheck'))
-source = (root / 'Fold.fst').read_bytes()
+cli = os.environ.get('NORMA_CLI', str(root / 'norma'))
+source = (root / 'src/check/Fold.fst').read_bytes()
 claim = b'observed == s.active.snapshot /\\ not s.failed'
 if source.count(claim) != 1:
     raise RuntimeError('Update the mutation for pass_requires_matching_finish_and_snapshot')
@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as project:
         for text, expected in [(source, 0), (broken, 1), (source, 0)]:
             target.write_bytes(text)
             for flags in [[], ['--clean']]:
-                result = subprocess.run([cli, target.name, '--json', *flags], cwd=project,
+                result = subprocess.run([cli, 'check', target.name, '--json', *flags], cwd=project,
                                         capture_output=True, text=True, timeout=90)
                 if result.returncode != expected:
                     raise RuntimeError(result)
