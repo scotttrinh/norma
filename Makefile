@@ -14,10 +14,10 @@ verify: | build
 extract: verify
 	$(FSTAR) --cache_dir build --codegen OCaml --custard_entry_module Fold --custard_split --odir build src/check/Fold.fst
 
-norma: src/check/Fold.fst src/check/project.ml src/check/clean.ml src/check/check.ml src/main.ml Makefile
+norma: src/check/Fold.fst src/config.ml src/check/project.ml src/check/clean.ml src/check/check.ml src/main.ml Makefile
 	$(MAKE) extract
-	cp src/check/project.ml src/check/clean.ml src/check/check.ml src/main.ml build/
-	$(OCAMLFIND) ocamlopt -package $(PACKAGES) -linkpkg -I build build/Fold.ml build/project.ml build/clean.ml build/check.ml build/main.ml -o $@
+	cp src/config.ml src/check/project.ml src/check/clean.ml src/check/check.ml src/main.ml build/
+	$(OCAMLFIND) ocamlopt -package $(PACKAGES) -linkpkg -I build build/Fold.ml build/config.ml build/project.ml build/clean.ml build/check.ml build/main.ml -o $@
 
 test: norma tests/Fold_test.ml
 	cp tests/Fold_test.ml build/
@@ -28,6 +28,7 @@ test: norma tests/Fold_test.ml
 	python3 tests/test_check.py
 	python3 tests/test_clean.py
 	python3 tests/test_project.py
+	python3 tests/test_config.py
 	python3 tests/test_differential.py
 	python3 tests/test_policy.py
 	python3 tests/gate_test.py

@@ -353,7 +353,7 @@ let exit_of_result j = match member "verdict" j with
   | `String "verified" -> 0 | `String "failed" -> 1 | _ -> 2
 
 let describe_exception = function
-  | Error s | Project.Error s | Project.Changed s -> s
+  | Error s | Config.Error s | Project.Error s | Project.Changed s -> s
   | Unix_error (e, fn, _) -> fn ^ ": " ^ Unix.error_message e
   | e -> Printexc.to_string e
 
@@ -457,9 +457,9 @@ let serve project dir socket lock path include_dir ready idle =
                         "worker_pid", (match !worker with Some w -> `Int w.pid | None -> `Null);
                         "generation", `Int !generation]
             | "check" | "verify-project-v1" ->
-                if (cmd = "check") <> (include_dir = None) then fail "checker mode does not match running session";
-                if str (member "path" j) <> path then fail "target does not match running session";
-                if member "include" j <> json_include include_dir then fail "include does not match running session";
+                if (cmd = "check") <> (include_dir = None) then fail "checker mode does not match running session; run norma stop first";
+                if str (member "path" j) <> path then fail "target does not match running session; run norma stop first";
+                if member "include" j <> json_include include_dir then fail "include does not match running session; run norma stop first";
                 incr request_id;
                 let id = string_of_int !request_id and started = now () in
                 let source = ref None and selected = ref None in
@@ -566,7 +566,8 @@ let start_service project dir socket lock path include_dir =
       try
         let status = rpc_until socket (`Assoc ["command", `String "status"]) deadline in
         if member "verdict" status = `String "ready" && member "path" status = `String path &&
-           member "include" status = json_include include_dir then status else result
+           member "include" status = json_include include_dir then status
+        else error "running service configuration does not match; run norma stop first"
       with _ ->
         let fd = lock_file lock in
         let held = Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
@@ -732,6 +733,44 @@ let include_root path =
   if st.st_kind <> S_DIR then fail "include must be a real directory";
   Unix.realpath path
 
+let config_root ~target (config : Config.discovered) =
+  let reject message = fail (config.path ^ ": " ^ message) in
+  (match config.fstar_exe with None | Some "fstar.exe" -> () | _ -> reject "unsupported fstar_exe; only fstar.exe is allowed");
+  if config.options <> [] then reject "unsupported config options";
+  match config.include_dirs with
+  | [] -> Filename.dirname target
+  | [entry] ->
+      if entry = "" || not (Filename.is_relative entry) || String.contains entry '\\' || String.contains entry '\000' then
+        reject "unsafe include_dirs path";
+      let components = String.split_on_char '/' entry in
+      if List.exists (fun s -> s = "" || s = "..") components then reject "unsafe include_dirs path";
+      let path = List.fold_left (fun dir name ->
+        if name = "." then dir else
+        let next = Filename.concat dir name in
+        (try if (Unix.lstat next).st_kind <> S_DIR then reject ("include_dirs must contain real directories: " ^ next)
+         with Unix_error _ -> reject ("include_dirs directory not found: " ^ next));
+        next) (Filename.dirname config.path) components in
+      if not (Config.inside ~root:config.boundary path) then reject "include_dirs escapes project boundary";
+      path
+  | _ -> reject "multiple include_dirs are unsupported"
+
+let config_selection ~target ~include_arg =
+  match include_arg with
+  | Some dir -> None, Some (include_root dir)
+  | None ->
+      let config = Config.discover ~target ~cwd:(Unix.realpath (Unix.getcwd ())) in
+      config, Option.map (config_root ~target) config
+
+let config_result ~target ~include_arg ~before result =
+  match include_arg with
+  | Some _ -> result
+  | None ->
+      let unchanged = try fst (config_selection ~target ~include_arg) = before with _ -> false in
+      let result = if unchanged then result else stale_result "config discovery changed; retry the request" result in
+      match before, result with
+      | Some config, `Assoc fields -> `Assoc (("config_path", `String config.Config.path) :: fields)
+      | _ -> result
+
 let run ~json command =
   let render result =
     match command, json, result with
@@ -754,9 +793,14 @@ let run ~json command =
     | Start (p, include_arg) ->
         let project, dir, socket, lock = runtime () in
         if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
+        let original = p in
         let p = target p in
-        let include_dir = Option.map include_root include_arg in
-        let result = start_service project dir socket lock p include_dir in
+        let config, include_dir = config_selection ~target:p ~include_arg in
+        if include_dir <> None && (Unix.lstat original).st_kind = S_LNK then fail "project target must not be a symlink";
+        let result = try start_service project dir socket lock p include_dir
+          with e -> error (describe_exception e) in
+        let result = check_caller_path original p result in
+        let result = config_result ~target:p ~include_arg ~before:config result in
         output result;
         if member "verdict" result = `String "ready" then 0 else 2
     | (Status | Stop) as action ->
@@ -768,8 +812,9 @@ let run ~json command =
     | Verify (mode, p, include_arg) ->
         if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let path = target p in
-        let include_dir = Option.map include_root include_arg in
-        let result = match mode with
+        let config, include_dir = config_selection ~target:path ~include_arg in
+        if include_dir <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
+        let result = try match mode with
           | Clean ->
               let source = snapshot path in
               Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot ~include_dir
@@ -779,15 +824,17 @@ let run ~json command =
               rpc socket (`Assoc ["command", `String cmd; "path", `String path; "include", json_include include_dir])
           | Auto ->
               let project, dir, socket, lock = runtime () in
-              auto_check project dir socket lock path include_dir in
+              auto_check project dir socket lock path include_dir
+          with e -> error (describe_exception e) in
         let result = check_caller_path p path result in
-        let result = if include_arg <> None && (try (Unix.lstat p).st_kind = S_LNK with _ -> true) then
+        let result = if include_dir <> None && (try (Unix.lstat p).st_kind = S_LNK with _ -> true) then
             stale_result "project target path changed during verification" result
           else result in
         let result = match include_arg, include_dir with
           | Some original, Some canonical when (try include_root original <> canonical with _ -> true) ->
               stale_result "include path changed during verification" result
           | _ -> result in
+        let result = config_result ~target:path ~include_arg ~before:config result in
         render result;
         exit_of_result result
   with e ->

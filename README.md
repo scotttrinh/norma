@@ -2,7 +2,7 @@
 
 Norma is an opinionated toolkit for F* development, named after the constellation. Its first command, `norma check`, gives developers and coding agents fast verification feedback between edits. Formatting and linting are planned, not yet implemented.
 
-`norma check` keeps a private F* worker alive across shell commands. Every check sends a fresh snapshot of one `.fst` target. Standalone checks are isolated from project-local imports; the experimental `--include DIR` option supports a limited dependency snapshot as described below. Use `norma check FILE --clean` to verify independently before running the project's normal build.
+`norma check` keeps a private F* worker alive across shell commands. Every check sends a fresh snapshot of one `.fst` target. Norma discovers a supported F* editor configuration or uses an explicit `--include DIR` to snapshot local dependencies. Without either, checks are standalone. Use `norma check FILE --clean` to verify independently before running the project's normal build.
 
 ## Build and demo
 
@@ -28,9 +28,27 @@ After `git submodule update --init --depth 1 corpus/FStar`, run `make gate` to c
 
 `verified` means F* accepted these bytes with the active options. Both modes report `"proof_policy":"not_checked"` in check JSON. In particular, `--clean` does not ban `admit`, `assume val`, or permissive source options such as `--lax`. F*'s `--report_assumes error` catches some escapes but is not an audit of unused assumptions. Run the project's policy checks separately.
 
+## Project configuration discovery
+
+`norma check` and `norma start` look for `*.fst.config.json` starting beside the canonical target. The nearest directory containing a matching file wins. The search stops at the nearest Git or Jujutsu root, including that directory. Outside a repository it stops at the working directory, or only checks the target directory if the file is outside the working tree. Two matches in the same directory are an error. `--clean` and `--no-start` use the same discovery rules.
+
+For example, put this in `Demo.fst.config.json` beside `Target.fst` if it imports `lib/Dep.fst`:
+
+```json
+{
+  "include_dirs": ["lib"],
+  "options": [],
+  "fstar_exe": "fstar.exe"
+}
+```
+
+Run `norma check Target.fst --json` and look for `config_path`. The include path is relative to the configuration file, not the shell. Omit `include_dirs` or use `[]` for sibling sources. One directory is supported. Use a relative path without symlinks or `..`. The target must be at the include root or outside it. The checker snapshots that root, not additional siblings of an outside target.
+
+Norma does not execute a compiler named by the project. `fstar_exe` may be absent or the literal `fstar.exe`; the configured Norma toolchain still applies. `options` must be absent or empty. A string `_comment` is allowed. Use a regular UTF-8 JSON file up to 1 MiB with no duplicate or unknown fields. Unsupported, ambiguous or malformed configuration produces exit 2, not a standalone verification. If a config changes during a check, retry the stale result. Stop the service before switching include roots.
+
 ## Experimental dependency snapshots
 
-For a target with dependencies in one directory, opt in explicitly:
+Explicit `--include DIR` bypasses config discovery entirely. Use it only when the specified tree and Norma's compiler defaults are the intended verification settings. It does not reproduce custom build flags:
 
 ```sh
 norma check Target.fst --include deps --json
@@ -44,11 +62,11 @@ Norma snapshots the include tree's regular `.fst`, `.fsti`, and `fstar.include` 
 
 A dependency or manifest change, addition or removal replaces the worker; editing only the target can reuse it. When any staged interface could match the target, checks conservatively use an independent fresh compiler instead; check JSON has `"worker_pid": null` in this case. A matching target `.fsti` beside a target outside the include directory is unsupported and rejected. Targets must be directly in the include root or outside it, not nested within it. The same snapshot rules apply to clean checks, which leave the warm service untouched. A service started with one configuration cannot be reused for standalone checks or a different include directory, or vice versa. If the target or dependency snapshot changes during a check, the result is inconclusive and retryable.
 
-This is **not project-wide verification**. It supports one explicitly supplied root, not multiple include paths, project build flags or automatic dependency discovery. Manifest entries must be existing, relative descendant directories without `.` or `..`; absolute paths, symlinks, duplicate include roots and ambiguous modules are rejected. The entire tree is inspected, including unlisted directories; unrelated unsafe entries can therefore cause rejection. Traversal is limited to 32 levels and 8,192 entries, and snapshots to 1,024 source files, 8 MiB per file and 64 MiB total, including the target and manifests. It does not validate checked artifacts or track libraries outside that snapshot. F* may use an interface when checking a target without checking the corresponding implementation as part of that target check; run the normal project build to verify implementations and project policy.
+This is **not project-wide verification**. It supports one include root, not multiple include paths, custom build flags or a dependency graph. Manifest entries must be existing, relative descendant directories without `.` or `..`; absolute paths, symlinks, duplicate include roots and ambiguous modules are rejected. The entire tree is inspected, including unlisted directories; unrelated unsafe entries can therefore cause rejection. Traversal is limited to 32 levels and 8,192 entries, and snapshots to 1,024 source files, 8 MiB per file and 64 MiB total, including the target and manifests. It does not validate checked artifacts or track libraries outside that snapshot. F* may use an interface when checking a target without checking the corresponding implementation as part of that target check; run the normal project build to verify implementations and project policy.
 
 ## Scope and safety
 
-This prototype assumes a trusted Linux project, one UTF-8 `.fst` target, the pinned F* standard library, and a stable project/toolchain environment. Without `--include`, workers and fresh compilers run outside the project directory and project-local imports are unsupported. The executable path and environment are captured at service start and reused for worker restarts; clean checks use the current environment. Do not change the toolchain or libraries during a session; stop and restart after changing them. A verified result describes only the reported snapshot, not later edits, and compiler acceptance alone does not establish an assumption-free proof policy. Run your project's normal verification command as well.
+This prototype assumes a trusted Linux project, one UTF-8 `.fst` target, the pinned F* standard library, and a stable project/toolchain environment. Without a discovered config or `--include`, workers and fresh compilers run outside the project directory and project-local imports are unsupported. The executable path and environment are captured at service start and reused for worker restarts; clean checks use the current environment. Do not change the toolchain or libraries during a session; stop and restart after changing them. A verified result describes only the reported snapshot, not later edits, and compiler acceptance alone does not establish an assumption-free proof policy. Run your project's normal verification command as well.
 
 The per-user, per-project local service serializes checks. It uses F* IDE protocol v3 `full-buffer` and treats a finished event—not a response or fragment count—as the completion boundary. Failures remain sticky. Protocol errors, malformed or truncated output, worker exit, and timeout fail closed; the affected worker is discarded rather than returning partial success. Diagnostics are forwarded from F*, and may contain source ranges and error codes.
 

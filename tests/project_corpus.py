@@ -67,6 +67,33 @@ class ProjectCorpus(unittest.TestCase):
             self.assertEqual(report['verdict'], ('verified', 'failed')[expected])
         return report
 
+    def test_hacl_editor_config_and_sibling_interface(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.work = Path(tmp)
+            project = self.work / 'hacl'
+            shutil.copytree(EXAMPLES.parent / 'tests/hacl', project)
+            target = 'hacl/Lib.LoopCombinators.fst'
+            direct = self.command('fstar.exe', '--include', 'hacl', target)
+            direct.check_returncode()
+            try:
+                for flags in [(), ('--clean',)]:
+                    result = self.command(CLI, 'check', target, '--json', *flags)
+                    self.assertEqual(result.returncode, 0, result)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report['config_path'], str(project / 'HaclTests.fst.config.json'))
+                    self.assertIsNone(report['worker_pid'])
+                    self.assertEqual(report['verdict'], 'verified')
+            finally:
+                self.command(CLI, 'stop')
+
+    def test_upstream_editor_compiler_requires_explicit_override(self):
+        self.hierarchical('pos')
+        for flags in [(), ('--clean',)]:
+            result = self.command(CLI, 'check', 'Test.fst', '--json', *flags)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn('fstar_exe', json.loads(result.stdout)['message'])
+        self.check_hierarchy(0)
+
     def test_hierarchical_import_ignores_stale_checked_artifact(self):
         self.hierarchical('pos')
         self.assertTrue((self.work / '_cache/A.B.C.fst.checked').exists())

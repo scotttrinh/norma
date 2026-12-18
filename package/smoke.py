@@ -39,5 +39,15 @@ try:
         run('norma', 'check', 'Fold.fst', expected=status)
         run('norma', 'check', 'Fold.fst', '--clean', expected=status)
     run('norma', 'stop')
+    run('mkdir', '-p', 'project/lib')
+    run('tee', 'project/Example.fst.config.json', data=b'{"include_dirs":["lib"]}')
+    run('tee', 'project/DepUser.fst', data=b'module DepUser\nlet x : nat = Dep.value\n')
+    for value, status in [(b'1', 0), (b'-1', 1)]:
+        run('tee', 'project/lib/Dep.fst', data=b'module Dep\nlet value : int = ' + value + b'\n')
+        for mode in [(), ('--clean',)]:
+            report = json.loads(run('norma', 'check', 'project/DepUser.fst', '--json', *mode, expected=status))
+            if report.get('config_path') != '/tmp/project/Example.fst.config.json':
+                raise RuntimeError(report)
+    run('norma', 'stop')
 finally:
     subprocess.run(['docker', 'stop', '-t', '1', container], check=True)

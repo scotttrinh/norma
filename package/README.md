@@ -9,7 +9,7 @@ for arch in arm64 amd64; do
 done
 ```
 
-The image contains `/usr/local/bin/norma`, the [official F* 2026.12.06 distribution](https://github.com/FStarLang/FStar/releases/tag/v2026.12.06) including Z3, and runtime libraries. The build checks the architecture-specific release SHA-256 and verifies Fold before extraction. Debian package updates are not frozen. Python and Docker are only needed on the smoke-test host. The test runs offline as UID 10001, checks `doctor`, edits a proof across separate exec calls, checks worker identity and error 19, runs a clean verification, then confirms stop removed the worker.
+The image contains `/usr/local/bin/norma`, the [official F* 2026.12.06 distribution](https://github.com/FStarLang/FStar/releases/tag/v2026.12.06) including Z3, and runtime libraries. The build checks the architecture-specific release SHA-256 and verifies Fold before extraction. Debian package updates are not frozen. Python and Docker are only needed on the smoke-test host. The test runs offline as UID 10001, checks `doctor`, edits a proof across separate exec calls, checks worker identity and error 19, runs a clean verification, then confirms stop removed the worker. It also discovers an editor config and checks that a dependency edit changes both incremental and clean verdicts.
 
 For a writable project owned by your Linux user:
 
