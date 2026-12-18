@@ -330,7 +330,7 @@ let output j = print_endline (Yojson.Safe.to_string j)
 let output_readable j =
   let text = function `String s -> s | `Int n -> string_of_int n | `Intlit s -> s | _ -> "?" in
   match member "verdict" j with
-  | `String "verified" -> Printf.printf "Verified %s\n" (text (member "path" j))
+  | `String "verified" -> Printf.printf "Verified %s (F* acceptance only)\n" (text (member "path" j))
   | `String "failed" ->
       (match member "diagnostics" j with
        | `List (_ :: _ as ds) -> List.iter (fun d ->
@@ -642,7 +642,13 @@ type command =
   | Doctor
 
 let run ~json command =
-  let render = if json then output else output_readable in
+  let render result =
+    match command, json, result with
+    | Verify _, true, `Assoc fields ->
+        output (`Assoc (("proof_policy", `String "not_checked") :: fields))
+    | _, true, _ -> output result
+    | _, false, _ -> output_readable result
+  in
   try match command with
     | Doctor ->
         let ok, result = doctor () in

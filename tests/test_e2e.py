@@ -202,6 +202,19 @@ class NormaE2E(unittest.TestCase):
                 self.stop_if_started()
 
     @unittest.skipUnless(MODE == 'fake', 'requires the scripted IDE peer')
+    def test_resource_limits_discard_worker_before_late_success(self):
+        self.start()
+        last = self.check(VALID, 0)
+        for marker in ('FAKE_DIAGNOSTIC_FLOOD', 'FAKE_LONG_LINE'):
+            with self.subTest(marker=marker):
+                self.target.write_text(VALID + '// ' + marker + '\n')
+                self.assert_error(self.run_cli('check', 'Rules.fst', '--json'))
+                current = self.check(VALID, 0)
+                self.assertGreater(current['generation'], last['generation'])
+                self.assertNotEqual(current['worker_pid'], last['worker_pid'])
+                last = current
+
+    @unittest.skipUnless(MODE == 'fake', 'requires the scripted IDE peer')
     def test_diagnostic_envelope_severity_is_not_lost(self):
         self.start()
         first = self.check(VALID, 0)

@@ -22,6 +22,12 @@ Add `--json` to either check for structured output; `--clean` and `--json` can a
 
 The first check starts the service only if it is absent. Concurrent cold clients converge on one service; it rejects checks for a different target. After ten minutes without a request, the service exits and reaps its worker; a running request is never expired, and the next check starts a new service. `--clean` runs a fresh non-IDE compiler on a temporary copy of the captured bytes, confirms the original file still matches before reporting a verdict, and neither starts nor changes the warm service. `doctor` independently probes the compiler version, solver, IDE protocol and private runtime without connecting to the service. It reports actionable failures and exits 0 if all checks pass, otherwise 2; add `--json` for structured results. For scripts, `start FILE`, `check FILE --no-start --json`, `status` and `stop` remain available. Run `make test` for the suite or `make demo` for a demonstration.
 
+## Checker correctness gate
+
+After `git submodule update --init --depth 1 corpus/FStar`, run `make gate` to compare persistent `norma check` with `--clean` over 1,000 seeded edit sequences. See [reproducing disagreements](docs/gate.md). `make test` runs the shorter regression suite without needing the corpus.
+
+`verified` means F* accepted these bytes with the active options. Both modes report `"proof_policy":"not_checked"` in check JSON. In particular, `--clean` does not ban `admit`, `assume val`, or permissive source options such as `--lax`. F*'s `--report_assumes error` catches some escapes but is not an audit of unused assumptions. Run the project's policy checks separately.
+
 ## Scope and safety
 
 This prototype assumes one trusted Linux project, one standalone UTF-8 `.fst` target, the pinned F* standard library, and a stable project/toolchain environment. The worker and fresh compiler run outside the project directory; project-local imports and other project dependencies are unsupported. It does not track dependency changes. The executable path and environment are captured at service start and reused for worker restarts; clean checks use the current environment. Do not change the toolchain or libraries during a session; stop and restart after changing them. A verified result describes only the reported snapshot, not later edits, and compiler acceptance alone does not establish an assumption-free proof policy. Run your project's normal verification command as well.

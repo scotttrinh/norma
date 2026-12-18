@@ -24,11 +24,15 @@ Use [FStarLang/FStar](https://github.com/FStarLang/FStar/tree/0d8280a1334fbb4515
 The first cohort is BinarySearch, Coincidence, GenericSort, Huffman and IntSort from `examples/algorithms`. Test temporary copies only. Compare original, unchanged, appended false refinement, repaired refinement and undo with fresh F* while retaining one worker per file. This is a smoke test, not coverage of upstream's build. Keep expected failures, project-dependent modules and option-sensitive examples separate from standalone positive cases.
 
 
-- [ ] Compare persistent and clean verdicts over seeded sequences of body, refinement, signature, deletion, rename, reorder, syntax, undo and redo edits. Save the seed, snapshots, versions and transcript for every disagreement. Include real standalone modules as well as generated examples.
-- [ ] Exercise races, stale reads, concurrent startup, crashes, malformed events, timeouts and resource limits. Keep the F* proofs for failure persistence and request/snapshot matching. Keep reuse and verdict decisions in F*, with Unix and JSON at the trusted boundary.
-- [ ] Distinguish compiler acceptance from policy compliance. Test admits, assumptions and changed verification options. Never claim assumption-free proofs from compiler exit status alone.
+- [x] Compare persistent and clean verdicts over seeded sequences of body, refinement, signature, deletion, rename, reorder, syntax, undo and redo edits. Save the seed, snapshots, versions and transcript for every disagreement. Include real standalone modules as well as generated examples.
+- [x] Exercise races, stale reads, concurrent startup, crashes, malformed events, timeouts and resource limits. Keep the F* proofs for failure persistence and request/snapshot matching. Keep reuse and verdict decisions in F*, with Unix and JSON at the trusted boundary.
+- [x] Distinguish compiler acceptance from policy compliance. Test admits, assumptions and changed verification options. Never claim assumption-free proofs from compiler exit status alone.
 
-Done when a reproducible corpus of at least 1,000 edit sequences has no unexplained disagreements. Any false green blocks release. Recheck the 300-rule benchmark against fresh F* on every measured snapshot.
+Run [the correctness gate](docs/gate.md) with `make gate`. Any false green blocks release. Keep the 300-rule benchmark paired with fresh F* on every measured snapshot.
+
+Local result on Linux arm64, F* 2026.12.06, seed 12, six jobs: 1,000 sequences passed with zero disagreements across 5,000 paired snapshots. The five upstream modules contributed one sequence each. The other 995 used generated modules. Each sequence tested one change followed by undo, redo and undo. This does not cover arbitrary histories or project dependencies.
+
+All 26 [benchmark samples](docs/gate-benchmark.jsonl) agreed with fresh verification. End-to-end medians were 24.3 ms at rule299, 1017.8 ms at rule150, 1724.2 ms at rule0 and 15.8 ms unchanged.
 
 ## 3. Real projects
 

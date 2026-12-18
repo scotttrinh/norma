@@ -28,10 +28,17 @@ test: norma tests/Fold_test.ml
 	python3 tests/test_check.py
 	python3 tests/test_clean.py
 	python3 tests/test_differential.py
+	python3 tests/test_policy.py
+	python3 tests/gate_test.py
 	python3 tests/test_path_identity.py
 	python3 tests/test_solver_failure.py
 	python3 tests/test_idle.py
 	python3 tests/test_doctor.py
+
+GATE_JOBS ?= 2
+.PHONY: gate
+gate: norma
+	python3 tests/gate.py --seed 12 --count 1000 --jobs $(GATE_JOBS)
 
 clean:
 	rm -rf build norma

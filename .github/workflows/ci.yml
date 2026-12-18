@@ -35,6 +35,16 @@ jobs:
         run: |
           nix develop --no-update-lock-file -c python3 tests/dogfood.py
           nix develop --no-update-lock-file -c python3 tests/corpus.py
+      - name: Compare incremental and clean checks over 1,000 edit sequences
+        id: gate
+        run: nix develop --no-update-lock-file -c make gate
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure() && steps.gate.outcome == 'failure'
+        with:
+          name: norma-check-repros
+          path: gate-artifacts/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Measure persistent and fresh verification
         run: |
           nix develop --no-update-lock-file -c python3 bench.py fixtures/workload/Rules.fst > benchmark.jsonl

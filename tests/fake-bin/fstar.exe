@@ -71,6 +71,18 @@ for line in sys.stdin:
     code = args.get('code', '')
     if args.get('kind') != 'full' or not isinstance(code, str):
         sys.exit(4)
+    if 'FAKE_LONG_LINE' in code or 'FAKE_DIAGNOSTIC_FLOOD' in code:
+        emit({'kind': 'message', 'query-id': query_id, 'level': 'progress',
+              'contents': {'stage': 'full-buffer-started'}})
+        if 'FAKE_LONG_LINE' in code:
+            emit({'kind': 'message', 'query-id': query_id, 'level': 'info',
+                  'contents': 'x' * (16 * 1024 * 1024)})
+        else:
+            warning = {'level': 'warning', 'message': 'overflow', 'ranges': []}
+            emit({'kind': 'response', 'query-id': query_id, 'status': 'success',
+                  'response': [warning] * 4097})
+        replay(VALID_QUERY, query_id, skip_start=True)
+        continue
     if 'FAKE_CRASH' in code:
         sys.exit(99)
     if 'FAKE_HANG' in code:

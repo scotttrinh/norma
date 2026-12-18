@@ -4,3 +4,4 @@ __pycache__/
 /.workspaces/
 /.direnv/
 !/.envrc
+/gate-artifacts/
