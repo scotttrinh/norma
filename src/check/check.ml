@@ -262,7 +262,7 @@ let decode_event j =
        | _ -> fail "unknown message level")
   | _ -> fail "unknown protocol event"
 
-let perform_check worker path id started source =
+let perform_check worker path id started source remap =
   let digest = hash source in
   let state = ref (Fold.initial { Fold.id = query_id id; snapshot = source }) in
   let request = `Assoc ["query-id", `String id; "query", `String "full-buffer";
@@ -305,7 +305,8 @@ let perform_check worker path id started source =
   (try send worker.input request deadline; loop () with e ->
     apply Fold.Protocol_error;
     raise (Worker_protocol_failure (e, !discard)));
-  let ds = Fold.diagnostics !state in
+  let ds = Fold.diagnostics !state |> List.map (fun d ->
+    { d with Fold.ranges = List.map (fun r -> { r with Fold.filename = remap r.Fold.filename }) d.Fold.ranges }) in
   let solver_failure = List.exists (fun d -> d.Fold.code = Some "17") ds in
   let verdict = match Fold.get_verdict !state with
     | Fold.Stale -> "stale"
@@ -352,7 +353,7 @@ let exit_of_result j = match member "verdict" j with
   | `String "verified" -> 0 | `String "failed" -> 1 | _ -> 2
 
 let describe_exception = function
-  | Error s -> s
+  | Error s | Project.Error s | Project.Changed s -> s
   | Unix_error (e, fn, _) -> fn ^ ": " ^ Unix.error_message e
   | e -> Printexc.to_string e
 
@@ -364,21 +365,53 @@ let idle_timeout () =
        | Some n when n >= 100 && n <= 86400000 -> float n /. 1000.
        | _ -> fail "NORMA_IDLE_TIMEOUT_MS must be between 100 and 86400000")
 
-let serve project dir socket lock path ready idle =
+let json_include = function None -> `Null | Some dir -> `String dir
+
+let stale_result message result =
+  match result with
+  | `Assoc fields ->
+      `Assoc (["verdict", `String "stale"; "message", `String message;
+               "retryable", `Bool true] @
+              List.filter (fun (key, _) -> not (List.mem key ["verdict"; "message"; "retryable"])) fields)
+  | _ -> fail "invalid check result"
+
+let serve project dir socket lock path include_dir ready idle =
   let exe = executable () in
   let lockfd = lock_file lock in
   (try Unix.lockf lockfd F_TLOCK 0 with
    | Unix_error ((EAGAIN | EACCES), _, _) -> protect_close lockfd; raise Startup_contended
    | e -> protect_close lockfd; raise e);
   let listener = ref None and worker = ref None in
+  let staged = ref None in
   let generation = ref 0 and request_id = ref 0 in
-  let dispose () = match !worker with None -> () | Some w -> worker := None; stop_worker w in
-  let start_worker () =
+  let remove_stage stage =
+    (try Unix.chmod stage 0o700 with _ -> ());
+    (try Clean.remove_tree stage with _ -> ()) in
+  let dispose () =
+    (match !worker with None -> () | Some w -> worker := None; stop_worker w);
+    (match !staged with None -> () | Some (stage, _) -> staged := None; remove_stage stage) in
+  let start_worker source manifest =
     incr generation;
-    let w = spawn_worker exe dir path !generation in
-    (try handshake w with e -> stop_worker w; raise e);
+    let workdir, worker_path = match manifest with
+      | None -> dir, path
+      | Some contents ->
+          let stage = Clean.temp_dir () in
+          (try
+             let file = Project.stage ~dir:stage ~target:path ~source contents in
+             staged := Some (stage, contents);
+             stage, file
+           with e -> remove_stage stage; raise e) in
+    let w = try spawn_worker exe workdir worker_path !generation
+      with e -> dispose (); raise e in
+    (try handshake w with e -> stop_worker w; dispose (); raise e);
     worker := Some w; w
   in
+  let capture () = Option.map (fun root -> Project.capture ~root ~target:path) include_dir in
+  let target_interface manifest = match manifest with
+    | None -> false
+    | Some files ->
+        let name = Filename.chop_suffix (Filename.basename path) ".fst" ^ ".fsti" in
+        List.exists (fun (file, _) -> file = name) files in
   let cleaned = ref false in
   let cleanup () =
     if not !cleaned then begin
@@ -395,8 +428,13 @@ let serve project dir socket lock path ready idle =
     let server = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
     listener := Some server;
     Unix.bind server (ADDR_UNIX socket); Unix.chmod socket 0o600; Unix.listen server 64;
-    ignore (start_worker ());
-    send ready (`Assoc ["verdict", `String "ready"; "path", `String path]) (now () +. 5.);
+    let manifest = capture () in
+    if not (target_interface manifest) then begin
+      let source = match manifest with None -> "" | Some _ -> snapshot path in
+      ignore (start_worker source manifest)
+    end;
+    send ready (`Assoc ["verdict", `String "ready"; "path", `String path;
+                        "include", json_include include_dir]) (now () +. 5.);
     protect_close ready;
     let running = ref true in
     while !running do
@@ -412,29 +450,61 @@ let serve project dir socket lock path ready idle =
           let result = match cmd with
             | "status" ->
                 `Assoc ["verdict", `String "ready"; "path", `String path; "project", `String project;
+                        "include", json_include include_dir;
                         "worker_pid", (match !worker with Some w -> `Int w.pid | None -> `Null);
                         "generation", `Int !generation]
-            | "check" ->
+            | "check" | "verify-project-v1" ->
+                if (cmd = "check") <> (include_dir = None) then fail "checker mode does not match running session";
                 if str (member "path" j) <> path then fail "target does not match running session";
+                if member "include" j <> json_include include_dir then fail "include does not match running session";
                 incr request_id;
                 let id = string_of_int !request_id and started = now () in
                 let source = ref None and selected = ref None in
                 (try
                    let contents = snapshot path in
                    source := Some contents;
+                   let manifest = capture () in
                    (match !worker with
                     | Some w when fst (Unix.waitpid [WNOHANG] w.pid) <> 0 -> dispose ()
                     | _ -> ());
-                   let w = match !worker with Some w -> w | None -> start_worker () in
-                   selected := Some w;
-                   let result, discard = perform_check w path id started contents in
-                   if discard then dispose ();
-                   result
+                   (match manifest, !staged with
+                    | Some current, Some (_, previous) when Fold.reuse_manifest previous current -> ()
+                    | None, None -> ()
+                    | _ -> dispose ());
+                   let result =
+                     if target_interface manifest then begin
+                       dispose ();
+                       Clean.check ~path ~source:contents ~timeout:(get_timeout ()) ~executable:exe ~snapshot ~include_dir
+                     end else begin
+                       let w = match !worker with Some w -> w | None -> start_worker contents manifest in
+                       selected := Some w;
+                       let remap filename = match !staged, include_dir with
+                         | Some (stage, files), Some root ->
+                             if filename = Filename.concat stage (Filename.basename path) then path
+                             else (match List.find_opt (fun (name, _) -> filename = Filename.concat stage name) files with
+                               | Some (name, _) -> Filename.concat root name | None -> filename)
+                         | _ -> filename in
+                       let result, discard = perform_check w path id started contents remap in
+                       if discard then dispose ();
+                       result
+                     end in
+                   let unchanged = try
+                     match manifest, capture () with
+                     | None, None -> true
+                     | Some before, Some after -> Fold.reuse_manifest before after
+                     | _ -> false
+                     with _ -> false in
+                   let unchanged = unchanged && (try snapshot path = contents with _ -> false) in
+                   if unchanged then result
+                   else (dispose (); stale_result "project sources changed during verification" result)
                  with e ->
                    let cause = match e with
                      | Worker_protocol_failure (cause, discard) -> if discard then dispose (); cause
+                     | (Project.Changed _ | Project.Error _) as e -> dispose (); e
                      | e -> e in
-                   `Assoc ["verdict", `String "error"; "message", `String (describe_exception cause);
+                   let stale = match cause with Project.Changed _ -> true | _ -> false in
+                   `Assoc ["verdict", `String (if stale then "stale" else "error");
+                     "retryable", `Bool stale; "message", `String (describe_exception cause);
                      "path", `String path; "sha256", (match !source with Some s -> `String (hash s) | None -> `Null);
                      "request_id", `String id; "worker_pid", (match !selected with Some w -> `Int w.pid | None -> `Null);
                      "generation", (match !selected with Some w -> `Int w.generation | None -> `Null);
@@ -452,7 +522,7 @@ let serve project dir socket lock path ready idle =
       end
     done)
 
-let start_service project dir socket lock path =
+let start_service project dir socket lock path include_dir =
   let limit = get_timeout () in
   let idle = idle_timeout () in
   let deadline = now () +. limit in
@@ -465,10 +535,11 @@ let start_service project dir socket lock path =
         let null = Unix.openfile "/dev/null" [O_RDWR] 0 in
         Unix.dup2 null Unix.stdin; Unix.dup2 null Unix.stdout; Unix.dup2 null Unix.stderr;
         if null <> Unix.stdin && null <> Unix.stdout && null <> Unix.stderr then protect_close null;
-        (try serve project dir socket lock path writefd idle with e ->
+        (try serve project dir socket lock path include_dir writefd idle with e ->
            let result = match e with
              | Startup_contended -> `Assoc ["verdict", `String "error"; "message", `String "service startup lock is held";
                                            "startup_lock_contended", `Bool true]
+             | Project.Changed s -> stale_result s (error s)
              | _ -> error (describe_exception e) in
            (try send writefd result (now () +. 1.) with _ -> ());
            protect_close writefd);
@@ -489,7 +560,8 @@ let start_service project dir socket lock path =
     else
       try
         let status = rpc_until socket (`Assoc ["command", `String "status"]) deadline in
-        if member "verdict" status = `String "ready" && member "path" status = `String path then status else result
+        if member "verdict" status = `String "ready" && member "path" status = `String path &&
+           member "include" status = json_include include_dir then status else result
       with _ ->
         let fd = lock_file lock in
         let held = Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
@@ -498,19 +570,21 @@ let start_service project dir socket lock path =
         else if now () < deadline then attempt () else result
   in attempt ()
 
-let auto_check project dir socket lock path =
-  let fd =
-    try connect socket with
+let auto_check project dir socket lock path include_dir =
+  let connection =
+    try Ok (connect socket) with
     | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
-        let result = start_service project dir socket lock path in
-        if member "verdict" result <> `String "ready" then
-          fail (match member "message" result with `String s -> s | _ -> "could not start service");
-        connect socket
+        let result = start_service project dir socket lock path include_dir in
+        if member "verdict" result <> `String "ready" then Error result
+        else Ok (connect socket)
   in
-  Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
-    let deadline = now () +. get_timeout () +. 10. in
-    send fd (`Assoc ["command", `String "check"; "path", `String path]) deadline;
-    parse (read_line (reader fd) deadline))
+  match connection with
+  | Error result -> result
+  | Ok fd -> Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
+      let deadline = now () +. get_timeout () +. 10. in
+      let cmd = if include_dir = None then "check" else "verify-project-v1" in
+      send fd (`Assoc ["command", `String cmd; "path", `String path; "include", json_include include_dir]) deadline;
+      parse (read_line (reader fd) deadline))
 
 let check_caller_path original canonical result =
   let unchanged = try target original = canonical with _ -> false in
@@ -602,7 +676,7 @@ let doctor_protocol exe =
 let doctor_solver exe =
   let source = "module NormaDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
   let result = Clean.check ~path:"/tmp/NormaDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
-      ~executable:exe ~snapshot:(fun _ -> source) in
+      ~executable:exe ~snapshot:(fun _ -> source) ~include_dir:None in
   match member "verdict" result with
   | `String "verified" -> "F* verified a solver-backed proof"
   | _ ->
@@ -635,11 +709,23 @@ let doctor () =
 type mode = Auto | Existing | Clean
 
 type command =
-  | Verify of mode * string
-  | Start of string
+  | Verify of mode * string * string option
+  | Start of string * string option
   | Status
   | Stop
   | Doctor
+
+let include_root path =
+  let rec trim n =
+    if n > 1 && path.[n - 1] = '/' then trim (n - 1)
+    else if n >= 2 && path.[n - 1] = '.' && path.[n - 2] = '/' then trim (n - 2)
+    else if n = 0 && path <> "" then "/"
+    else String.sub path 0 n
+  in
+  let path = trim (String.length path) in
+  let st = Unix.lstat path in
+  if st.st_kind <> S_DIR then fail "include must be a real directory";
+  Unix.realpath path
 
 let run ~json command =
   let render result =
@@ -660,10 +746,12 @@ let run ~json command =
               Printf.printf "%s: %s: %s\n" name mark message) checks
           | _ -> ());
         if ok then 0 else 2
-    | Start p ->
+    | Start (p, include_arg) ->
         let project, dir, socket, lock = runtime () in
+        if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let p = target p in
-        let result = start_service project dir socket lock p in
+        let include_dir = Option.map include_root include_arg in
+        let result = start_service project dir socket lock p include_dir in
         output result;
         if member "verdict" result = `String "ready" then 0 else 2
     | (Status | Stop) as action ->
@@ -672,19 +760,29 @@ let run ~json command =
         let result = rpc socket (`Assoc ["command", `String cmd]) in
         output result;
         if member "verdict" result = `String (if action = Stop then "stopped" else "ready") then 0 else 2
-    | Verify (mode, p) ->
+    | Verify (mode, p, include_arg) ->
+        if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let path = target p in
+        let include_dir = Option.map include_root include_arg in
         let result = match mode with
           | Clean ->
               let source = snapshot path in
-              Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot
+              Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot ~include_dir
           | Existing ->
               let _, _, socket, _ = runtime () in
-              rpc socket (`Assoc ["command", `String "check"; "path", `String path])
+              let cmd = if include_dir = None then "check" else "verify-project-v1" in
+              rpc socket (`Assoc ["command", `String cmd; "path", `String path; "include", json_include include_dir])
           | Auto ->
               let project, dir, socket, lock = runtime () in
-              auto_check project dir socket lock path in
+              auto_check project dir socket lock path include_dir in
         let result = check_caller_path p path result in
+        let result = if include_arg <> None && (try (Unix.lstat p).st_kind = S_LNK with _ -> true) then
+            stale_result "project target path changed during verification" result
+          else result in
+        let result = match include_arg, include_dir with
+          | Some original, Some canonical when (try include_root original <> canonical with _ -> true) ->
+              stale_result "include path changed during verification" result
+          | _ -> result in
         render result;
         exit_of_result result
   with e ->

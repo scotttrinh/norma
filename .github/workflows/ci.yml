@@ -35,6 +35,7 @@ jobs:
         run: |
           nix develop --no-update-lock-file -c python3 tests/dogfood.py
           nix develop --no-update-lock-file -c python3 tests/corpus.py
+          nix develop --no-update-lock-file -c python3 tests/project_corpus.py
       - name: Compare incremental and clean checks over 1,000 edit sequences
         id: gate
         run: nix develop --no-update-lock-file -c make gate

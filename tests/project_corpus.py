@@ -1,0 +1,75 @@
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / 'norma'
+EXAMPLES = ROOT / 'corpus/FStar/examples'
+
+
+class ProjectCorpus(unittest.TestCase):
+    def project(self, directory, target, dependency):
+        project = tempfile.TemporaryDirectory(prefix='norma-upstream-')
+        self.addCleanup(project.cleanup)
+        self.work = Path(project.name)
+        self.addCleanup(self.command, CLI, 'stop')
+        self.makefile = EXAMPLES / directory / 'Makefile'
+        self.target = self.work / target
+        self.dependency = self.work / dependency
+        for file in (self.target, self.dependency):
+            file.write_bytes((EXAMPLES / directory / file.name).read_bytes())
+
+    def command(self, *args):
+        return subprocess.run(args, cwd=self.work, capture_output=True, text=True, timeout=90)
+
+    def compare(self, expected):
+        with tempfile.TemporaryDirectory() as build:
+            for file in (self.makefile, self.target, self.dependency):
+                shutil.copyfile(file, Path(build) / file.name)
+            project = self.command('make', '-C', build, 'verify', 'ADMIT=',
+                                   f'FSTAR_ROOT={EXAMPLES.parent}',
+                                   f'FSTAR_EXE={shutil.which("fstar.exe")}')
+            self.assertEqual(project.returncode, 2 if expected else 0, project)
+            if expected:
+                self.assertIn('Error ', project.stdout + project.stderr)
+        direct = self.command('fstar.exe', self.target.name)
+        self.assertEqual(direct.returncode, expected, direct)
+        for flags in [('--clean',), ()]:
+            result = self.command(CLI, 'check', self.target.name, '--include', '.', '--json', *flags)
+            self.assertEqual(result.returncode, expected, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['verdict'], ('verified', 'failed')[expected])
+            self.assertEqual(report['sha256'], hashlib.sha256(self.target.read_bytes()).hexdigest())
+        return report
+
+    def test_imported_lemma_rename(self):
+        self.project('algorithms', 'InsertionSort.fst', 'IntSort.fst')
+        initial = self.compare(0)
+        self.assertTrue(initial['worker_pid'])
+        self.target.write_text(self.target.read_text().replace('if i <= hd', 'if hd >= i'))
+        self.assertEqual(self.compare(0)['worker_pid'], initial['worker_pid'])
+        original = self.dependency.read_bytes()
+        self.dependency.write_bytes(original.replace(b'sorted_smaller', b'sorted_renamed'))
+        broken = self.compare(1)
+        self.assertIn(72, [d['code'] for d in broken['diagnostics']])
+        self.assertNotEqual(initial['worker_pid'], broken['worker_pid'])
+        self.dependency.write_bytes(original)
+        self.assertNotEqual(self.compare(0)['worker_pid'], broken['worker_pid'])
+
+    def test_implementation_checked_against_its_interface(self):
+        self.project('data_structures', 'LeftistHeap.fst', 'LeftistHeap.fsti')
+        self.assertIsNone(self.compare(0)['worker_pid'])
+        original = self.dependency.read_bytes()
+        self.dependency.write_bytes(original.replace(b'to_list s = [k]', b'to_list s = []'))
+        broken = self.compare(1)
+        self.assertIn(19, [d['code'] for d in broken['diagnostics']])
+        self.dependency.write_bytes(original)
+        self.assertIsNone(self.compare(0)['worker_pid'])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

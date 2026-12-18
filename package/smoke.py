@@ -20,6 +20,7 @@ def run(*args, data=None, expected=0):
 
 try:
     run('sh', '-c', '! command -v ocamlopt && ! command -v make')
+    run('test', '-r', '/opt/fstar/lib/fstar/ulib.checked/Prims.fst.checked')
     run('norma', 'doctor', '--json')
     pid = None
     for text, status in [(source, 0), (source.replace(b'then cap', b'then x'), 1), (source, 0)]:

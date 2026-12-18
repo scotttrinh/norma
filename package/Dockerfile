@@ -11,6 +11,8 @@ RUN set -eu; case "$TARGETARCH" in \
     curl -fLsS --retry 3 "https://github.com/FStarLang/FStar/releases/download/v2026.12.06/fstar-v2026.12.06-Linux-$cpu.tar.gz" -o /tmp/f.tar.gz; \
     echo "$sha  /tmp/f.tar.gz" | sha256sum -c -; tar xzf /tmp/f.tar.gz -C /opt
 
+RUN chmod a+r /opt/fstar/lib/fstar/ulib.checked/*.checked
+
 FROM base AS build
 RUN apt-get update && apt-get install -y make ocaml-findlib ocaml libyojson-ocaml-dev libsha-ocaml-dev libzarith-ocaml-dev
 COPY --from=compiler /opt/fstar /opt/fstar

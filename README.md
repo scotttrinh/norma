@@ -2,7 +2,7 @@
 
 Norma is an opinionated toolkit for F* development, named after the constellation. Its first command, `norma check`, gives developers and coding agents fast verification feedback between edits. Formatting and linting are planned, not yet implemented.
 
-`norma check` keeps a private F* worker alive across shell commands. Every check sends a fresh snapshot of one standalone `.fst` file. Use `norma check FILE --clean` to verify it independently before running the project's normal build.
+`norma check` keeps a private F* worker alive across shell commands. Every check sends a fresh snapshot of one `.fst` target. Standalone checks are isolated from project-local imports; the experimental `--include DIR` option supports a limited dependency snapshot as described below. Use `norma check FILE --clean` to verify independently before running the project's normal build.
 
 ## Build and demo
 
@@ -28,9 +28,25 @@ After `git submodule update --init --depth 1 corpus/FStar`, run `make gate` to c
 
 `verified` means F* accepted these bytes with the active options. Both modes report `"proof_policy":"not_checked"` in check JSON. In particular, `--clean` does not ban `admit`, `assume val`, or permissive source options such as `--lax`. F*'s `--report_assumes error` catches some escapes but is not an audit of unused assumptions. Run the project's policy checks separately.
 
+## Experimental dependency snapshots
+
+For a target with dependencies in one directory, opt in explicitly:
+
+```sh
+norma check Target.fst --include deps --json
+norma check Target.fst --include deps --clean
+# Alternatively, start explicitly and require the service:
+norma start Target.fst --include deps
+norma check Target.fst --include deps --no-start --json
+```
+
+Norma snapshots the direct regular `.fst` and `.fsti` files in that directory, excluding the target itself, and runs F* against private copies rather than live dependency files. It does not use checked artifacts from that directory. A dependency change, addition or removal replaces the worker; editing only the target can reuse it. When the snapshot includes the target's matching `.fsti`, checks transparently use an independent fresh compiler instead; check JSON has `"worker_pid": null` in this case. A matching target `.fsti` beside a target outside the include directory is unsupported and rejected. The same snapshot rules apply to clean checks, which leave the warm service untouched. A service started with one configuration cannot be reused for standalone checks or a different include directory, or vice versa. If the target or dependency snapshot changes during a check, the result is inconclusive and retryable.
+
+This is **not project-wide verification**. It supports one explicitly supplied directory, not recursive dependencies, multiple include paths, project build flags or automatic dependency discovery. Symlinked targets, include directories and dependency entries, as well as ambiguous duplicate modules, are rejected in this mode. Snapshots are limited to 1,024 files, 8 MiB per file and 64 MiB total, including the target. It does not validate checked artifacts or track libraries outside that snapshot. F* may use an interface when checking a target without checking the corresponding implementation as part of that target check; run the normal project build to verify implementations and project policy.
+
 ## Scope and safety
 
-This prototype assumes one trusted Linux project, one standalone UTF-8 `.fst` target, the pinned F* standard library, and a stable project/toolchain environment. The worker and fresh compiler run outside the project directory; project-local imports and other project dependencies are unsupported. It does not track dependency changes. The executable path and environment are captured at service start and reused for worker restarts; clean checks use the current environment. Do not change the toolchain or libraries during a session; stop and restart after changing them. A verified result describes only the reported snapshot, not later edits, and compiler acceptance alone does not establish an assumption-free proof policy. Run your project's normal verification command as well.
+This prototype assumes a trusted Linux project, one UTF-8 `.fst` target, the pinned F* standard library, and a stable project/toolchain environment. Without `--include`, workers and fresh compilers run outside the project directory and project-local imports are unsupported. The executable path and environment are captured at service start and reused for worker restarts; clean checks use the current environment. Do not change the toolchain or libraries during a session; stop and restart after changing them. A verified result describes only the reported snapshot, not later edits, and compiler acceptance alone does not establish an assumption-free proof policy. Run your project's normal verification command as well.
 
 The per-user, per-project local service serializes checks. It uses F* IDE protocol v3 `full-buffer` and treats a finished event—not a response or fragment count—as the completion boundary. Failures remain sticky. Protocol errors, malformed or truncated output, worker exit, and timeout fail closed; the affected worker is discarded rather than returning partial success. Diagnostics are forwarded from F*, and may contain source ranges and error codes.
 

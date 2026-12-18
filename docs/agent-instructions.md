@@ -1,4 +1,4 @@
-# Checking standalone F* files
+# Checking an F* target
 
 Run `norma check File.fst` after each meaningful edit, from the same working directory. The first check starts F*. Later commands reuse the worker. Use `--json` when you need source ranges or a snapshot digest.
 
@@ -6,6 +6,6 @@ Run `norma check File.fst` after each meaningful edit, from the same working dir
 - Exit 1 means verification failed. Start with the first diagnostic and preserve the intended contract. Do not add admits, assumptions or weaker verification options to get a pass.
 - Exit 2 means the result is inconclusive. Retry a stale snapshot. For other errors, inspect the message and `norma status`. Stop the worker before switching targets or changing toolchain settings.
 
-Use this only for one standalone UTF-8 `.fst` file importing the pinned standard library. For project imports, interfaces or custom flags, use the project's build instead.
+By default Norma checks a standalone UTF-8 `.fst` against the pinned standard library. If all local dependencies and interfaces are in one directory, use `norma check File.fst --include DIR` on every check, including `--clean`. Use `--include .` for sibling sources. A matching target interface selects fresh verification. Stop the previous service before switching configurations. For multiple include paths or custom flags, use the project's build instead.
 
-Before finishing, run `norma check File.fst --clean` and the normal project checks. If the verdicts disagree, stop and save the source and diagnostics. Do not count the task as verified.
+Before finishing, repeat the check with `--clean` and run the normal project checks. If the verdicts disagree, stop and save the source and diagnostics. Do not count the task as verified.

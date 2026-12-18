@@ -2,6 +2,16 @@ module Fold
 
 type query_id = list FStar.Char.char
 
+type manifest = list (string & string)
+
+let reuse_manifest (previous current:manifest) : Tot bool =
+  previous = current
+
+let reuse_manifest_requires_equality (previous current:manifest)
+  : Lemma
+      (requires reuse_manifest previous current)
+      (ensures previous == current) = ()
+
 type request = { id: query_id; snapshot: string }
 
 type range = {

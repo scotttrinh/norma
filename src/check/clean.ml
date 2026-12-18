@@ -8,6 +8,7 @@ let max_output = 16 * 1024 * 1024
 let rec remove_tree path =
   match (Unix.lstat path).st_kind with
   | S_DIR ->
+      Unix.chmod path 0o700;
       Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
       Unix.rmdir path
   | _ -> Unix.unlink path
@@ -85,10 +86,12 @@ let member key = function `Assoc fields -> Option.value (List.assoc_opt key fiel
 let string = function `String s -> s | _ -> fail "invalid compiler diagnostic"
 let strings = function `List xs -> List.map string xs | _ -> fail "invalid compiler diagnostic"
 
-let rec remap ~file ~path = function
+let rec remap ~paths = function
   | `Assoc fields -> `Assoc (List.map (fun (k, v) ->
-      k, (if k = "file_name" && v = `String file then `String path else remap ~file ~path v)) fields)
-  | `List xs -> `List (List.map (remap ~file ~path) xs)
+      k, (match k, v with
+        | "file_name", `String file -> `String (Option.value (List.assoc_opt file paths) ~default:file)
+        | _ -> remap ~paths v)) fields)
+  | `List xs -> `List (List.map (remap ~paths) xs)
   | j -> j
 
 let range_of_fstar j =
@@ -100,8 +103,8 @@ let range_of_fstar j =
   in
   `Assoc ["fname", `String (string (member "file_name" j)); "beg", pos "start_pos"; "end", pos "end_pos"]
 
-let diagnostic ~file ~path j =
-  let raw = remap ~file ~path j in
+let diagnostic ~paths j =
+  let raw = remap ~paths j in
   let severity = String.lowercase_ascii (string (member "level" raw)) in
   if not (List.mem severity ["error"; "warning"; "info"]) then fail "unknown compiler diagnostic severity";
   let message = String.concat "\n" (strings (member "msg" raw)) in
@@ -119,19 +122,19 @@ let diagnostic ~file ~path j =
                     "context", `List (List.map (fun s -> `String s) context); "raw", raw] @ loc_fields)
 
 let starts prefix s = String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
-let compiler_output ~file ~path stdout stderr =
+let compiler_output ~paths stdout stderr =
   let diagnostics = ref [] and success = ref false in
   let line s =
     let s = String.trim s in
     if s = "" then ()
     else if s = "All verification conditions discharged successfully" then success := true
-    else if starts "Verified module: " s then ()
+    else if starts "Verified module: " s || starts "Verified i'face (or impl+i'face): " s then ()
     else if s.[0] >= '0' && s.[0] <= '9' &&
             (Filename.check_suffix s " error was reported (see above)" ||
              Filename.check_suffix s " errors were reported (see above)") then ()
     else if s.[0] = '{' then begin
       let j = try Yojson.Safe.from_string s with _ -> fail "malformed compiler JSON" in
-      diagnostics := diagnostic ~file ~path j :: !diagnostics;
+      diagnostics := diagnostic ~paths j :: !diagnostics;
       if List.length !diagnostics > 4096 then fail "too many compiler diagnostics"
     end else fail "unexpected compiler output"
   in
@@ -139,7 +142,7 @@ let compiler_output ~file ~path stdout stderr =
   List.iter line (String.split_on_char '\n' stderr);
   !success, List.rev !diagnostics
 
-let check ~path ~source ~timeout ~executable ~snapshot : Yojson.Safe.t =
+let check ~path ~source ~timeout ~executable ~snapshot ~include_dir : Yojson.Safe.t =
   let started = Unix.gettimeofday () in
   let result verdict message diagnostics =
     `Assoc (["verdict", `String verdict; "path", `String path;
@@ -147,27 +150,51 @@ let check ~path ~source ~timeout ~executable ~snapshot : Yojson.Safe.t =
              "request_id", `Null; "worker_pid", `Null; "generation", `Null;
              "elapsed_ms", `Float (max 0. ((Unix.gettimeofday () -. started) *. 1000.));
              "worker_ms", `Null; "diagnostics", `List diagnostics] @
+            (if verdict = "stale" then ["retryable", `Bool true] else []) @
             match message with None -> [] | Some m -> ["message", `String m])
   in
+  let stale () = result "stale" (Some "project changed during clean verification") [] in
   try
     if timeout <= 0. || classify_float timeout = FP_nan || classify_float timeout = FP_infinite then fail "invalid clean timeout";
+    let manifest = Option.map (fun root -> Project.capture ~root ~target:path) include_dir in
+    let unchanged () =
+      try snapshot path = source &&
+        (match include_dir, manifest with
+         | Some root, Some before -> Project.capture ~root ~target:path = before && snapshot path = source
+         | None, None -> true
+         | _ -> false)
+      with _ -> false
+    in
+    if not (unchanged ()) then stale () else
     let dir = temp_dir () in
     Fun.protect ~finally:(fun () -> try remove_tree dir with _ -> ()) (fun () ->
-      let file = Filename.concat dir (Filename.basename path) in
-      let fd = Unix.openfile file [O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 in
-      let oc = Unix.out_channel_of_descr fd in
-      Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc source; flush oc);
-      let status, stdout, stderr = run ~executable ~file ~timeout in
-      let success, ds = compiler_output ~file ~path stdout stderr in
+      let file = match manifest with
+        | Some files -> Project.stage ~dir ~target:path ~source files
+        | None ->
+            let file = Filename.concat dir (Filename.basename path) in
+            let fd = Unix.openfile file [O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 in
+            let oc = Unix.out_channel_of_descr fd in
+            Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc source; flush oc);
+            file
+      in
+      if not (unchanged ()) then stale () else
+      let outcome = try Ok (run ~executable ~file ~timeout) with e -> Error e in
+      if not (unchanged ()) then stale () else
+      let status, stdout, stderr = match outcome with Ok x -> x | Error e -> raise e in
+      let paths = (file, path) :: (match include_dir, manifest with
+        | Some root, Some files -> List.map (fun (name, _) -> Filename.concat dir name, Filename.concat root name) files
+        | _ -> []) in
+      let success, ds = compiler_output ~paths stdout stderr in
       let errors = List.exists (fun (severity, _) -> severity = "error") ds in
       let solver_failure = List.exists (fun (_, d) -> member "code" d = `Int 17) ds in
       let diagnostics = List.map snd ds in
-      if snapshot path <> source then result "stale" (Some "source changed during clean verification") diagnostics
-      else if solver_failure then result "error" (Some "clean compiler could not start SMT solver") diagnostics
+      if solver_failure then result "error" (Some "clean compiler could not start SMT solver") diagnostics
       else match status with
         | WEXITED 0 when success && not errors -> result "verified" None diagnostics
         | WEXITED 1 when errors && not success -> result "failed" None diagnostics
         | _ -> result "error" (Some "clean compiler did not produce a conclusive verdict") diagnostics)
   with
+  | Project.Changed _ -> stale ()
+  | Project.Error m -> result "error" (Some m) []
   | Inconclusive m -> result "error" (Some m) []
   | e -> result "error" (Some ("clean verification: " ^ Printexc.to_string e)) []
