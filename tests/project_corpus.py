@@ -46,6 +46,44 @@ class ProjectCorpus(unittest.TestCase):
             self.assertEqual(report['sha256'], hashlib.sha256(self.target.read_bytes()).hexdigest())
         return report
 
+    def hierarchical(self, kind):
+        upstream = EXAMPLES.parent / 'tests/incl'
+        project = tempfile.TemporaryDirectory(prefix='norma-hierarchy-')
+        self.addCleanup(project.cleanup)
+        self.work = Path(project.name) / ('hierarchical.' + kind)
+        shutil.copytree(upstream / self.work.name, self.work)
+        shutil.copyfile(upstream / 'Makefile.sub', self.work.parent / 'Makefile.sub')
+        self.addCleanup(self.command, CLI, 'stop')
+        self.command('make', 'check-' + kind, 'ADMIT=', f'FSTAR_ROOT={EXAMPLES.parent}',
+                     f'FSTAR_EXE={shutil.which("fstar.exe")}').check_returncode()
+
+    def check_hierarchy(self, expected):
+        direct = self.command('fstar.exe', '--include', '.', 'Test.fst')
+        self.assertEqual(direct.returncode, expected, direct)
+        for flags in [('--clean',), ()]:
+            result = self.command(CLI, 'check', 'Test.fst', '--include', '.', '--json', *flags)
+            self.assertEqual(result.returncode, expected, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['verdict'], ('verified', 'failed')[expected])
+        return report
+
+    def test_hierarchical_import_ignores_stale_checked_artifact(self):
+        self.hierarchical('pos')
+        self.assertTrue((self.work / '_cache/A.B.C.fst.checked').exists())
+        initial = self.check_hierarchy(0)
+        self.assertTrue(initial['worker_pid'])
+        dep = self.work / 'A/B/C.fst'
+        original = dep.read_bytes()
+        dep.write_bytes(original.replace(b'let x = 18', b'let x = false'))
+        broken = self.check_hierarchy(1)
+        self.assertNotEqual(initial['worker_pid'], broken['worker_pid'])
+        dep.write_bytes(original)
+        self.assertNotEqual(broken['worker_pid'], self.check_hierarchy(0)['worker_pid'])
+
+    def test_short_name_does_not_resolve_to_nested_module(self):
+        self.hierarchical('neg')
+        self.check_hierarchy(1)
+
     def test_imported_lemma_rename(self):
         self.project('algorithms', 'InsertionSort.fst', 'IntSort.fst')
         initial = self.compare(0)

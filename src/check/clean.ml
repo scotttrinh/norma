@@ -22,7 +22,7 @@ let temp_dir () =
     | Unix_error (EEXIST, _, _) -> create (attempts - 1)
   in create 10
 
-let run ~executable ~file ~timeout =
+let run ~executable ~file ~timeout ~project =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
   let pid =
@@ -36,7 +36,7 @@ let run ~executable ~file ~timeout =
        let input = Unix.openfile "/dev/null" [O_RDONLY] 0 in
        Unix.dup2 input Unix.stdin; Unix.dup2 out_w Unix.stdout; Unix.dup2 err_w Unix.stderr;
        List.iter close [input; out_r; out_w; err_r; err_w];
-       Unix.execv executable [|executable; "--message_format"; "json"; file|]
+       Unix.execv executable (if project then [|executable; "--message_format"; "json"; "--include"; Filename.dirname file; file|] else [|executable; "--message_format"; "json"; file|])
      with _ -> Unix._exit 127)
   end;
   List.iter close [out_w; err_w];
@@ -122,16 +122,21 @@ let diagnostic ~paths j =
                     "context", `List (List.map (fun s -> `String s) context); "raw", raw] @ loc_fields)
 
 let starts prefix s = String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
-let compiler_output ~paths stdout stderr =
+let compiler_output ~paths ~status stdout stderr =
   let diagnostics = ref [] and success = ref false in
+  let namespace_pair = ref 0 in
   let line s =
     let s = String.trim s in
     if s = "" then ()
+    else if !namespace_pair = 1 && not (starts "valid namespaces are [" s && Filename.check_suffix s "]") then
+      fail "unexpected compiler output"
     else if s = "All verification conditions discharged successfully" then success := true
     else if starts "Verified module: " s || starts "Verified i'face (or impl+i'face): " s then ()
     else if s.[0] >= '0' && s.[0] <= '9' &&
             (Filename.check_suffix s " error was reported (see above)" ||
              Filename.check_suffix s " errors were reported (see above)") then ()
+    else if starts "Could not resolve namespace " s && !namespace_pair = 0 then namespace_pair := 1
+    else if starts "valid namespaces are [" s && Filename.check_suffix s "]" && !namespace_pair = 1 then namespace_pair := 2
     else if s.[0] = '{' then begin
       let j = try Yojson.Safe.from_string s with _ -> fail "malformed compiler JSON" in
       diagnostics := diagnostic ~paths j :: !diagnostics;
@@ -140,6 +145,10 @@ let compiler_output ~paths stdout stderr =
   in
   List.iter line (String.split_on_char '\n' stdout);
   List.iter line (String.split_on_char '\n' stderr);
+  if !namespace_pair <> 0 &&
+     (!namespace_pair <> 2 || status <> WEXITED 1 || !success ||
+      not (List.exists (fun (severity, d) -> severity = "error" && member "code" d = `Int 134) !diagnostics)) then
+    fail "unexpected compiler output";
   !success, List.rev !diagnostics
 
 let check ~path ~source ~timeout ~executable ~snapshot ~include_dir : Yojson.Safe.t =
@@ -178,13 +187,14 @@ let check ~path ~source ~timeout ~executable ~snapshot ~include_dir : Yojson.Saf
             file
       in
       if not (unchanged ()) then stale () else
-      let outcome = try Ok (run ~executable ~file ~timeout) with e -> Error e in
+      let outcome = try Ok (run ~executable ~file ~timeout ~project:(manifest <> None)) with e -> Error e in
       if not (unchanged ()) then stale () else
       let status, stdout, stderr = match outcome with Ok x -> x | Error e -> raise e in
-      let paths = (file, path) :: (match include_dir, manifest with
-        | Some root, Some files -> List.map (fun (name, _) -> Filename.concat dir name, Filename.concat root name) files
+      let aliases name original = [Filename.concat dir name, original; name, original; "./" ^ name, original] in
+      let paths = aliases (Filename.basename path) path @ (match include_dir, manifest with
+        | Some root, Some files -> List.concat_map (fun (name, _) -> aliases name (Filename.concat root name)) files
         | _ -> []) in
-      let success, ds = compiler_output ~paths stdout stderr in
+      let success, ds = compiler_output ~paths ~status stdout stderr in
       let errors = List.exists (fun (severity, _) -> severity = "error") ds in
       let solver_failure = List.exists (fun (_, d) -> member "code" d = `Int 17) ds in
       let diagnostics = List.map snd ds in

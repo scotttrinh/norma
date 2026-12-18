@@ -118,6 +118,21 @@ class CleanCLI(unittest.TestCase):
         self.assertTrue(self.marker.exists(), 'compiler was not invoked')
         self.assertEqual([d['code'] for d in result['diagnostics']], [19, 17])
 
+    def test_namespace_debug_output_cannot_authorize_success(self):
+        self.stub("print('Could not resolve namespace C')\n"
+                  "print(' valid namespaces are [\"a.b\"]')\n"
+                  "print('All verification conditions discharged successfully')\n")
+        self.clean(2)
+
+    def test_namespace_debug_output_needs_matching_error(self):
+        self.stub("import json, sys\n"
+                  "print('Could not resolve namespace C')\n"
+                  "print(' valid namespaces are [\"a.b\"]')\n"
+                  "print(json.dumps({'level': 'Error', 'msg': ['failed'], 'number': 19, "
+                  "'ctx': [], 'range': None}))\n"
+                  "sys.exit(1)\n")
+        self.clean(2)
+
     def test_snapshot_basename_and_stale_disk_detection(self):
         self.stub("import os, pathlib, sys, time\n"
                   "p = pathlib.Path(sys.argv[-1])\n"

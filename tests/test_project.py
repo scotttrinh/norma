@@ -260,6 +260,171 @@ class ProjectCLI(unittest.TestCase):
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertNotIn(json.loads(p.stdout).get('verdict'), ('verified', 'failed'))
 
+    def test_hierarchical_sources_and_nested_changes(self):
+        (self.deps / 'Dep.fst').unlink()
+        nested = self.deps / 'A' / 'B'
+        nested.mkdir(parents=True)
+        dep = nested / 'C.fst'
+        self.target.write_text('module Target\nlet answer : nat = A.B.C.value\n')
+        dep.write_text('module A.B.C\nlet value : nat = 1\n')
+        first = self.check(0)
+        self.check(0, '--clean')
+        dep.write_text('module A.B.C\nlet value : int = -1\n')
+        second = self.check(1)
+        self.assertNotEqual(first['worker_pid'], second['worker_pid'])
+        self.check(1, '--clean')
+        extra = nested / 'Extra.fst'
+        extra.write_text('module A.B.Extra\nlet value = 1\n')
+        third = self.check(1)
+        self.assertNotEqual(second['worker_pid'], third['worker_pid'])
+        extra.unlink()
+        self.assertNotEqual(third['worker_pid'], self.check(1)['worker_pid'])
+
+    def test_fstar_include_controls_resolution_and_invalidates_worker(self):
+        (self.deps / 'Dep.fst').unlink()
+        sub = self.deps / 'lib'
+        sub.mkdir()
+        (sub / 'Dep.fst').write_text(DEP_POSITIVE)
+        manifest = self.deps / 'fstar.include'
+        manifest.write_text('# comment\n lib \n')
+        first = self.check(0)
+        self.check(0, '--clean')
+        manifest.write_text('# no paths\n')
+        second = self.check(1)
+        self.assertNotEqual(first['worker_pid'], second['worker_pid'])
+        self.check(1, '--clean')
+        manifest.unlink()
+        self.assertNotEqual(second['worker_pid'], self.check(1)['worker_pid'])
+
+    def test_nested_matching_interface_uses_fresh_compiler(self):
+        lib = self.deps / 'lib'
+        lib.mkdir()
+        (self.deps / 'fstar.include').write_text('lib\n')
+        interface = lib / 'Target.fsti'
+        interface.write_text('module Target\nval answer : nat\n')
+        self.assertIsNone(self.check(0)['worker_pid'])
+        interface.write_text('module Target\nval answer : bool\n')
+        self.assertIsNone(self.check(1)['worker_pid'])
+        self.check(1, '--clean')
+
+    def test_hierarchical_ambiguity_rejected(self):
+        (self.deps / 'A').mkdir()
+        (self.deps / 'A' / 'B.fst').write_text('module A.B\n')
+        dotted = self.deps / 'A.B.fst'
+        for suffix in ('.fst', '.fsti'):
+            with self.subTest(suffix=suffix):
+                dotted = self.deps / ('A.B' + suffix)
+                dotted.write_text('module A.B\n')
+                for options in ((), ('--clean',)):
+                    p = self.run_cli('check', 'Target.fst', '--include', 'deps', '--json', *options)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                dotted.unlink()
+
+    def test_unsafe_include_entries_and_nested_symlinks_rejected(self):
+        (self.deps / 'child').mkdir()
+        manifest = self.deps / 'fstar.include'
+        for entry in ('../outside', '/tmp', '.', 'child/../child', 'child/child'):
+            with self.subTest(entry=entry):
+                manifest.write_text(entry + '\n')
+                for options in ((), ('--clean',)):
+                    p = self.run_cli('check', 'Target.fst', '--include', 'deps', '--json', *options)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        manifest.unlink()
+        (self.deps / 'alias').symlink_to(self.work, target_is_directory=True)
+        for options in ((), ('--clean',)):
+            p = self.run_cli('check', 'Target.fst', '--include', 'deps', '--json', *options)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+
+    def test_nested_dependency_diagnostics_map_to_original_path(self):
+        (self.deps / 'Dep.fst').unlink()
+        nested = self.deps / 'A' / 'B'
+        nested.mkdir(parents=True)
+        dep = nested / 'C.fst'
+        dep.write_text('module A.B.C\nlet value : nat = 1\n')
+        self.target.write_text('module Target\nlet answer : nat = A.B.C.value\n')
+        for options in ((), ('--clean',)):
+            result = self.check(0, *options)
+            paths = [r['fname'] for d in result['diagnostics'] for r in d.get('ranges', [])]
+            self.assertIn(str(dep), paths, result)
+
+    def test_nested_manifests_and_no_unlisted_lookup(self):
+        (self.deps / 'Dep.fst').unlink()
+        lib = self.deps / 'lib'
+        nested = lib / 'nested'
+        nested.mkdir(parents=True)
+        (self.deps / 'fstar.include').write_text('lib\n')
+        (lib / 'fstar.include').write_text('nested\n')
+        (nested / 'Dep.fst').write_text(DEP_POSITIVE)
+        self.check(0)
+        self.check(0, '--clean')
+        (lib / 'fstar.include').write_text('# nothing\n')
+        self.check(1)
+        self.check(1, '--clean')
+
+    def test_nested_target_is_rejected(self):
+        target = self.deps / 'sub' / 'Target.fst'
+        target.parent.mkdir()
+        target.write_text(TARGET)
+        for options in ((), ('--clean',)):
+            p = self.run_cli('check', str(target), '--include', 'deps', '--json', *options)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+
+    def test_nested_changes_during_checks_are_stale(self):
+        nested = self.deps / 'nested'
+        nested.mkdir()
+        dep = nested / 'Extra.fst'
+        dep.write_text('module Extra\n')
+        fake_source = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[0])['args']['code']
+        self.target.write_text(fake_source + '// FAKE_DELAY\n')
+        for mode in ('warm', 'clean'):
+            for change in ('source', 'manifest-add', 'manifest-delete'):
+                with self.subTest(mode=mode, change=change):
+                    manifest = nested / 'fstar.include'
+                    manifest.unlink(missing_ok=True)
+                    if change == 'manifest-delete':
+                        manifest.write_text('# initially present\n')
+                    marker = self.work / 'ready'
+                    marker.unlink(missing_ok=True)
+                    if mode == 'warm':
+                        self.env['NORMA_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
+                        self.env['NORMA_FAKE_LOG'] = str(marker)
+                    else:
+                        compiler = self.work / 'compiler'
+                        compiler.write_text('#!/usr/bin/env python3\nimport pathlib, time\n'
+                                            f'pathlib.Path({str(marker)!r}).touch()\n'
+                                            'time.sleep(1)\n'
+                                            "print('Verified module: Rules\\nAll verification conditions discharged successfully')\n")
+                        compiler.chmod(0o755)
+                        self.env['NORMA_FSTAR'] = str(compiler)
+                    args = [str(CLI), 'check', 'Target.fst', '--include', 'deps', '--json']
+                    if mode == 'clean':
+                        args.append('--clean')
+                    proc = subprocess.Popen(args, cwd=self.work, env=self.env, text=True,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    try:
+                        deadline = time.monotonic() + 10
+                        while time.monotonic() < deadline and proc.poll() is None:
+                            if marker.exists() and (mode == 'clean' or 'FAKE_DELAY' in marker.read_text()):
+                                break
+                            time.sleep(.01)
+                        else:
+                            self.fail('check did not reach the compiler')
+                        if change == 'source':
+                            dep.write_text(dep.read_text() + '// edit\n')
+                        elif change == 'manifest-add':
+                            manifest.write_text('# added\n')
+                        else:
+                            manifest.unlink()
+                        out, err = proc.communicate(timeout=15)
+                        self.assertEqual(proc.returncode, 2, out + err)
+                        self.assertEqual(json.loads(out)['verdict'], 'stale')
+                        self.assertTrue(json.loads(out).get('retryable'))
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                        proc.communicate()
+                        self.run_cli('stop')
+
     def test_dependency_mutation_during_warm_and_clean_checks_is_stale(self):
         fake_source = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[0])['args']['code']
         self.target.write_text(fake_source + '// FAKE_DELAY\n')

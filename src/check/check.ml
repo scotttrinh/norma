@@ -150,7 +150,7 @@ let executable () =
   | Some p -> Unix.realpath p
   | None -> fail "F* executable not found"
 
-let spawn_worker exe dir path generation =
+let spawn_worker exe dir path generation project =
   let child_in, parent_in = Unix.pipe ~cloexec:true () in
   let parent_out, child_out = Unix.pipe ~cloexec:true () in
   let parent_err, child_err = Unix.pipe ~cloexec:true () in
@@ -160,7 +160,7 @@ let spawn_worker exe dir path generation =
            ignore (Unix.setsid ()); Unix.chdir dir;
            Unix.dup2 child_in Unix.stdin; Unix.dup2 child_out Unix.stdout; Unix.dup2 child_err Unix.stderr;
            List.iter protect_close [child_in; parent_in; parent_out; child_out; parent_err; child_err];
-           Unix.execv exe [|exe; "--ide"; path|]
+           Unix.execv exe (if project then [|exe; "--ide"; "--include"; dir; path|] else [|exe; "--ide"; path|])
          with _ -> exit 127)
     | pid -> pid
   in
@@ -401,7 +401,7 @@ let serve project dir socket lock path include_dir ready idle =
              staged := Some (stage, contents);
              stage, file
            with e -> remove_stage stage; raise e) in
-    let w = try spawn_worker exe workdir worker_path !generation
+    let w = try spawn_worker exe workdir worker_path !generation (manifest <> None)
       with e -> dispose (); raise e in
     (try handshake w with e -> stop_worker w; dispose (); raise e);
     worker := Some w; w
@@ -411,7 +411,10 @@ let serve project dir socket lock path include_dir ready idle =
     | None -> false
     | Some files ->
         let name = Filename.chop_suffix (Filename.basename path) ".fst" ^ ".fsti" in
-        List.exists (fun (file, _) -> file = name) files in
+        let name = String.lowercase_ascii name in
+        List.exists (fun (file, _) ->
+          let normalized = String.lowercase_ascii (String.map (fun c -> if c = '/' then '.' else c) file) in
+          normalized = name || Filename.check_suffix normalized ("." ^ name)) files in
   let cleaned = ref false in
   let cleanup () =
     if not !cleaned then begin
@@ -480,8 +483,10 @@ let serve project dir socket lock path include_dir ready idle =
                        selected := Some w;
                        let remap filename = match !staged, include_dir with
                          | Some (stage, files), Some root ->
-                             if filename = Filename.concat stage (Filename.basename path) then path
-                             else (match List.find_opt (fun (name, _) -> filename = Filename.concat stage name) files with
+                             let matches name = filename = name || filename = "./" ^ name ||
+                               filename = Filename.concat stage name in
+                             if matches (Filename.basename path) then path
+                             else (match List.find_opt (fun (name, _) -> matches name) files with
                                | Some (name, _) -> Filename.concat root name | None -> filename)
                          | _ -> filename in
                        let result, discard = perform_check w path id started contents remap in
@@ -668,7 +673,7 @@ let doctor_protocol exe =
     let path = Filename.concat dir "NormaDoctor.fst" in
     let oc = open_out path in
     Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module NormaDoctor\n");
-    let worker = spawn_worker exe dir path 0 in
+    let worker = spawn_worker exe dir path 0 false in
     Fun.protect ~finally:(fun () -> stop_worker worker) (fun () ->
       handshake ~limit:(min (get_timeout ()) 10.) worker;
       "F* IDE protocol v3 supports full-buffer"))

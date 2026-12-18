@@ -39,10 +39,13 @@ All 26 [benchmark samples](docs/gate-benchmark.jsonl) agreed with fresh verifica
 - [x] Choose a representative project. The pinned F* examples use `mk/test.mk`, `--dep full` and per-module checked files. Test `InsertionSort` with `IntSort`, and `LeftistHeap` against its own interface.
 - [ ] Pin compiler, flags, include paths, library environment and interfaces. Obtain dependency information from F* where possible.
 
-The first slice uses one explicit `--include DIR`, not a new project file. Stage direct `.fst` and `.fsti` sources, never caller-supplied checked files. Treat every source in that directory as relevant. This can cost an extra restart but handles added files and name resolution changes without trusting an incomplete import scan. `examples/Cfg.fst.config.json` names an in-tree compiler and `src/fstar.include` lists many directories. Do not silently run a project-supplied executable or assume this slice reproduces those configurations.
+The checker uses one explicit `--include DIR`, not a new project file. Stage the tree of `.fst`, `.fsti` and `fstar.include` files, never caller-supplied checked files. Treat every source in that tree as relevant. This can cost an extra restart but handles added files and name resolution changes without trusting an incomplete import scan. `examples/Cfg.fst.config.json` names an in-tree compiler and `src/fstar.include` lists many directories. Do not silently run a project-supplied executable or assume this slice reproduces those configurations.
 
 Run `python3 tests/project_corpus.py` after building. It copies the selected sources and their upstream Makefile into temporary directories, runs the upstream `make verify` with a fresh cache, and compares direct F*, Norma clean and default checks. Renaming `sorted_smaller` in `IntSort` must break `InsertionSort` with error 72. Requiring `singleton` to return an empty list must break `LeftistHeap` with error 19. With the original `LeftistHeap.fsti`, F* 2026.12.06 accepted the fresh build but `--ide` reported spurious error 19 in the interface itself. Targets with their own interface therefore need independent verification.
-- [ ] Invalidate conservatively on relevant changes. When identity cannot be established, use a supported clean build or return inconclusive. Test dependency edits and `.fsti` changes against the project build.
+
+The upstream `tests/incl/hierarchical.pos` and `.neg` cases check path-derived module names. Verify that `A/B/C.fst` supplies `A.B.C` but not `C`, and that a stale `A.B.C.fst.checked` cannot hide a source edit.
+
+- [x] Invalidate conservatively on relevant changes. When identity cannot be established, use a supported clean build or return inconclusive. Test dependency edits and `.fsti` changes against the project build.
 
 Done when the representative project works without weakening its build policy. Keep one worker until memory measurements justify a bounded pool. No LSP, watcher, custom solver cache or speculative invalidation.
 
@@ -55,4 +58,4 @@ Done when the paired results and task definitions are reproducible. Faster check
 
 ## Decisions to revisit
 
-No decision blocks the first slice. The first packaging target is a persistent Linux container, tested offline on arm64 and emulated amd64. Before project support, choose the first upstream build target and its proof policy. Keep all builds local until publication is explicitly requested.
+No decision blocks the first slice. The first packaging target is a persistent Linux container, tested offline on arm64 and emulated amd64. Before loading editor configuration, define which compiler flags are allowed. The upstream compiler configuration selects a stage-specific executable and enables `--lax`; do not inherit these automatically. Keep all builds local until publication is explicitly requested.
