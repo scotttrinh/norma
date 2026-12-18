@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+fixtures = Path(__file__).resolve().parents[2] / 'fixtures'
+events = [json.loads(line) for line in (fixtures / 'events').read_text().splitlines()]
+requests = [json.loads(line) for line in (fixtures / 'requests').read_text().splitlines()]
+valid = requests[0]['args']['code']
+invalid = requests[1]['args']['code']
+syntax = requests[4]['args']['code']
+
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+
+def log(request):
+    if path := os.environ.get('FCHECK_FAKE_LOG'):
+        with open(path, 'a') as stream:
+            stream.write(json.dumps({'pid': os.getpid(), 'request': request}) + '\n')
+
+
+VALID_QUERY, FAILED_QUERY = 1, 2
+
+def replay(number, query_id, *, skip_start=False):
+    for original in events[1:]:
+        old = str(original.get('query-id', ''))
+        if old == str(number) or old.startswith(str(number) + '.'):
+            if skip_start and isinstance(original.get('contents'), dict) and original['contents'].get('stage') == 'full-buffer-started':
+                continue
+            event = dict(original)
+            event['query-id'] = str(query_id) + old[len(str(number)):]
+            emit(event)
+
+
+if '--ide' not in sys.argv:
+    sys.exit(2)
+startup = os.environ.get('FCHECK_FAKE_START')
+if startup == 'eof':
+    sys.exit(0)
+if startup == 'malformed':
+    print('{not json', flush=True)
+    time.sleep(120)
+    sys.exit(0)
+if startup == 'wrong-version':
+    emit({'kind': 'protocol-info', 'version': 999, 'features': ['full-buffer']})
+    time.sleep(120)
+    sys.exit(0)
+if path := os.environ.get('FCHECK_FAKE_PID_FILE'):
+    Path(path).write_text(str(os.getpid()))
+emit(events[0])
+if os.environ.get('FCHECK_FAKE_PRE_READ_HANG'):
+    time.sleep(120)
+previous = None
+for line in sys.stdin:
+    try:
+        request = json.loads(line)
+    except (ValueError, UnicodeError):
+        sys.exit(3)
+    log(request)
+    query_id = request.get('query-id')
+    if request.get('query') == 'exit':
+        break
+    if request.get('query') != 'full-buffer':
+        emit({'kind': 'response', 'query-id': query_id, 'status': 'failure', 'response': []})
+        continue
+    args = request.get('args', {})
+    code = args.get('code', '')
+    if args.get('kind') != 'full' or not isinstance(code, str):
+        sys.exit(4)
+    if 'FAKE_CRASH' in code:
+        sys.exit(99)
+    if 'FAKE_HANG' in code:
+        time.sleep(120)
+    if 'FAKE_DELAY' in code:
+        time.sleep(1)
+    if any(marker in code for marker in ('FAKE_MALFORMED', 'FAKE_EOF', 'FAKE_TRUNCATED')):
+        emit({'kind': 'message', 'query-id': query_id, 'level': 'progress',
+              'contents': {'stage': 'full-buffer-started'}})
+        if 'FAKE_MALFORMED' in code:
+            print('{invalid json', flush=True)
+            replay(VALID_QUERY, query_id, skip_start=True)
+            previous = query_id
+            continue
+        if 'FAKE_TRUNCATED' in code:
+            sys.stdout.write('{"kind":"message"')
+            sys.stdout.flush()
+        sys.exit(0)
+    if 'FAKE_ENVELOPE:' in code:
+        case = code.split('FAKE_ENVELOPE:', 1)[1].splitlines()[0].strip()
+        level, scope, payload = case.split('_', 2)
+        envelope = {'kind': 'message', 'level': level.lower()}
+        if scope != 'MISSING':
+            envelope['query-id'] = {'GLOBAL': '?', 'NULL': None, 'NUMBER': 4,
+                                    'DESC': str(query_id) + '.1'}.get(scope, query_id)
+        diagnostic = {'level': 'warning', 'message': 'envelope diagnostic', 'ranges': []}
+        if payload == 'ERROR':
+            diagnostic['level'] = 'error'
+        elif payload == 'BADDIAG':
+            del diagnostic['message']
+        if payload == 'NULL':
+            envelope['contents'] = None
+        elif payload == 'EMPTY':
+            envelope['contents'] = []
+        elif payload == 'WRONG':
+            envelope['contents'] = 'not a diagnostic list'
+        elif payload == 'MIXED':
+            envelope['contents'] = [diagnostic, {'level': 'error', 'message': 'nested error'}]
+        elif payload != 'MISSING':
+            envelope['contents'] = [diagnostic]
+        emit({'kind': 'message', 'query-id': query_id, 'level': 'progress',
+              'contents': {'stage': 'full-buffer-started'}})
+        emit(envelope)
+        replay(VALID_QUERY, query_id, skip_start=True)
+        previous = query_id
+        continue
+    if 'FAKE_NO_START' in code:
+        for event in events[1:]:
+            old = str(event.get('query-id', ''))
+            if old == '1' or old.startswith('1.'):
+                if isinstance(event.get('contents'), dict) and event['contents'].get('stage') == 'full-buffer-started':
+                    continue
+                event = dict(event)
+                event['query-id'] = str(query_id) + old[1:]
+                emit(event)
+        previous = query_id
+        continue
+    if 'FAKE_PREFIX_OK' in code or 'FAKE_PREFIX_FAILURE' in code:
+        number = 5 if 'FAKE_PREFIX_FAILURE' in code else 1
+        for event in events[1:]:
+            old = str(event.get('query-id', ''))
+            if old == str(number) or old.startswith(str(number) + '.'):
+                if isinstance(event.get('contents'), dict) and event['contents'].get('stage') == 'full-buffer-finished':
+                    break
+                event = dict(event)
+                event['query-id'] = str(query_id) + old[len(str(number)):]
+                emit(event)
+        sys.exit(0)
+    if any(marker in code for marker in ('FAKE_EMPTY', 'FAKE_BAD_ID', 'FAKE_UNMATCHED', 'FAKE_RANGE_MISMATCH')):
+        emit({'kind': 'message', 'query-id': query_id, 'level': 'progress',
+              'contents': {'stage': 'full-buffer-started'}})
+        if 'FAKE_BAD_ID' in code:
+            emit({'kind': 'message', 'query-id': str(query_id) + '.xyz', 'level': 'progress',
+                  'contents': {'stage': 'full-buffer-fragment-ok',
+                               'ranges': {'fname': 'Rules.fst', 'beg': [1, 0], 'end': [1, 12]}}})
+        if 'FAKE_RANGE_MISMATCH' in code:
+            emit({'kind': 'message', 'query-id': str(query_id) + '.1', 'level': 'progress',
+                  'contents': {'stage': 'full-buffer-fragment-started',
+                               'ranges': {'fname': 'Rules.fst', 'beg': [1, 0], 'end': [1, 12]}}})
+            emit({'kind': 'message', 'query-id': str(query_id) + '.2', 'level': 'progress',
+                  'contents': {'stage': 'full-buffer-fragment-ok',
+                               'ranges': {'fname': 'Rules.fst', 'beg': [2, 0], 'end': [3, 28]}}})
+        if 'FAKE_UNMATCHED' in code:
+            emit({'kind': 'message', 'query-id': str(query_id) + '.1', 'level': 'progress',
+                  'contents': {'stage': 'full-buffer-fragment-started',
+                               'ranges': {'fname': 'Rules.fst', 'beg': [1, 0], 'end': [1, 12]}}})
+        emit({'kind': 'message', 'query-id': query_id, 'level': 'progress',
+              'contents': {'stage': 'full-buffer-finished'}})
+        previous = query_id
+        continue
+    if 'FAKE_STALE' in code and previous is not None:
+        replay(FAILED_QUERY, previous)
+    base = ''.join(line for line in code.splitlines(keepends=True) if not line.lstrip().startswith('//'))
+    if base == syntax:
+        number = 5
+    elif base == invalid or base == 'module Rules\nlet answer : int = true\n':
+        number = 2
+    elif base == valid:
+        number = 4 if previous is not None and code == valid else 1
+    else:
+        sys.exit(4)
+    replay(number, query_id)
+    previous = query_id

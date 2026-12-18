@@ -1,0 +1,3 @@
+[submodule "corpus/FStar"]
+	path = corpus/FStar
+	url = https://github.com/FStarLang/FStar.git

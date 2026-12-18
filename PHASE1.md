@@ -1,0 +1,49 @@
+# Phase 1: fcheck for coding agents
+
+An agent saves a standalone F* file, runs `fcheck File.fst` in a new shell, and gets a trustworthy answer about those bytes. No editor, startup command or protocol knowledge required. Before finishing it runs `fcheck File.fst --clean` and the project's normal verification command.
+
+The baseline on the supplied 300-rule Rules.fst was 21.2 ms median through CLI exit for rule299, 861.1 ms for rule150 and 1721.3 ms for rule0 on Linux arm64. Keep the warm last-rule median below 100 ms on that machine. Correctness takes priority. Don't promise speedups for early edits.
+
+## 1. Daily-driver CLI
+
+Build and test one behavior at a time. Keep explicit `start`, `check FILE --json`, `status` and `stop` for scripts. The new shorthand is the default for agents.
+
+- [x] `fcheck FILE [--json]` checks first, starting a worker only when the service is absent. Concurrent cold clients converge on one worker. Never retry a request after an ambiguous send. Reject a different target. Recover from a dead worker on the next request.
+- [x] `fcheck FILE --clean [--json]` verifies independently with a fresh non-IDE compiler, even without a service. Check identical bytes, confirm the disk snapshot before returning and leave any warm worker untouched. Do not interpret compiler startup failure or timeout as proof failure.
+- [x] Print one short success line or located diagnostics with error code, obligation and context. Keep full structured diagnostics in JSON. Exit 0 for accepted, 1 for rejected, 2 for inconclusive. No stale success.
+- [x] Reap idle workers after ten minutes by default. Make the timeout configurable. Never expire an active check. `doctor` reports toolchain, solver, protocol and runtime problems with actionable messages.
+- [x] Package a native CLI for Linux arm64 and x86_64 with pinned runtime requirements. Smoke test each in a clean sandbox without build tools. Check that separate shell commands retain the same PID. Document a persistent-process fallback for sandboxes that kill background children.
+- [x] Ship concise agent instructions. Dogfood changes to Fold.fst with the installed CLI, then run clean verification and the full test suite. Record wall time and memory on the supplied fixture.
+
+Start differential testing here. The first build slice covers shorthand, readable output, independent clean checks and a public edit-sequence test. It does not require a new daemon protocol.
+
+## 2. Correctness gate
+
+Use [FStarLang/FStar](https://github.com/FStarLang/FStar/tree/0d8280a1334fbb451565ec9936b718e430631d51) as the reference corpus. Pin `corpus/FStar` to the compiler revision, currently `v2026.12.06`. Initialize with `git submodule update --init --depth 1 corpus/FStar`, build with `make`, then run `python3 tests/corpus.py` in Linux. For bind-mounted containers initialize on the host.
+
+The first cohort is BinarySearch, Coincidence, GenericSort, Huffman and IntSort from `examples/algorithms`. Test temporary copies only. Compare original, unchanged, appended false refinement, repaired refinement and undo with fresh F* while retaining one worker per file. This is a smoke test, not coverage of upstream's build. Keep expected failures, project-dependent modules and option-sensitive examples separate from standalone positive cases.
+
+
+- [ ] Compare persistent and clean verdicts over seeded sequences of body, refinement, signature, deletion, rename, reorder, syntax, undo and redo edits. Save the seed, snapshots, versions and transcript for every disagreement. Include real standalone modules as well as generated examples.
+- [ ] Exercise races, stale reads, concurrent startup, crashes, malformed events, timeouts and resource limits. Keep the F* proofs for failure persistence and request/snapshot matching. Keep reuse and verdict decisions in F*, with Unix and JSON at the trusted boundary.
+- [ ] Distinguish compiler acceptance from policy compliance. Test admits, assumptions and changed verification options. Never claim assumption-free proofs from compiler exit status alone.
+
+Done when a reproducible corpus of at least 1,000 edit sequences has no unexplained disagreements. Any false green blocks release. Recheck the 300-rule benchmark against fresh F* on every measured snapshot.
+
+## 3. Real projects
+
+- [ ] Choose a representative project. Read existing build conventions before adding configuration. Pin compiler, flags, include paths, library environment and interfaces. Obtain dependency information from F* where possible.
+- [ ] Invalidate conservatively on relevant changes. When identity cannot be established, use a supported clean build or return inconclusive. Test dependency edits and `.fsti` changes against the project build.
+
+Done when the representative project works without weakening its build policy. Keep one worker until memory measurements justify a bounded pool. No LSP, watcher, custom solver cache or speculative invalidation.
+
+## 4. Agent evaluation
+
+- [ ] Pair fresh-only and persistent runs with the same model, repository, prompts and budget. Cover implementing refinements, repairing proofs, introducing lemmas, refactoring, strengthening contracts and implementing interfaces.
+- [ ] Report completion rate, wall time, verification wait, attempts, tokens, invalid intermediate states and proof escapes. Require independent clean project verification and contract review for every counted success.
+
+Done when the paired results and task definitions are reproducible. Faster checks alone do not establish better agent outcomes.
+
+## Decisions to revisit
+
+No decision blocks the first slice. The first packaging target is a persistent Linux container, tested offline on arm64 and emulated amd64. Before project support, choose the first upstream build target and its proof policy. Keep all builds local until publication is explicitly requested.

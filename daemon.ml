@@ -1,0 +1,693 @@
+open Unix
+
+exception Error of string
+exception Worker_protocol_failure of exn * bool
+exception Startup_contended
+let fail s = raise (Error s)
+let protect_close fd = try Unix.close fd with _ -> ()
+let now () = Unix.gettimeofday ()
+let hash s = Sha256.(to_hex (string s))
+let max_source = 8 * 1024 * 1024
+let max_line = 16 * 1024 * 1024
+let timeout = lazy (
+  match Sys.getenv_opt "FCHECK_TIMEOUT_MS" with
+  | None -> 120.0
+  | Some s ->
+      (match int_of_string_opt s with
+       | Some n when n >= 100 && n <= 600000 -> float n /. 1000.
+       | _ -> fail "FCHECK_TIMEOUT_MS must be between 100 and 600000"))
+let get_timeout () = Lazy.force timeout
+
+let ensure_dir path =
+  (try Unix.mkdir path 0o700 with Unix_error (EEXIST, _, _) -> ());
+  let st = Unix.lstat path in
+  if st.st_kind <> S_DIR || st.st_uid <> Unix.getuid () || st.st_perm land 0o777 <> 0o700 then
+    fail ("unsafe runtime directory: " ^ path)
+
+let runtime () =
+  let root = Printf.sprintf "/tmp/fcheck-%d" (Unix.getuid ()) in
+  ensure_dir root;
+  let project = Unix.realpath (Unix.getcwd ()) in
+  let dir = Filename.concat root (hash project) in
+  ensure_dir dir;
+  (project, dir, Filename.concat dir "socket", Filename.concat dir "lock")
+
+let lock_file path =
+  let fd = Unix.openfile path [O_RDWR; O_CREAT; O_CLOEXEC] 0o600 in
+  let s = Unix.fstat fd and l = Unix.lstat path in
+  if s.st_kind <> S_REG || s.st_uid <> Unix.getuid () || s.st_perm land 0o777 <> 0o600 || s.st_ino <> l.st_ino || s.st_dev <> l.st_dev then
+    (protect_close fd; fail "unsafe lock file");
+  fd
+
+let valid_utf8 s =
+  let rec loop i =
+    if i = String.length s then true
+    else let u = String.get_utf_8_uchar s i in
+      Uchar.utf_decode_is_valid u && loop (i + Uchar.utf_decode_length u)
+  in loop 0
+
+let target path =
+  let p = Unix.realpath path in
+  if not (Filename.check_suffix p ".fst") then fail "target must be a .fst file";
+  let st = Unix.stat p in
+  if st.st_kind <> S_REG then fail "target must be a regular file";
+  p
+
+let snapshot path =
+  if target path <> path then fail "target path changed";
+  let fd = Unix.openfile path [O_RDONLY; O_CLOEXEC; O_NONBLOCK] 0 in
+  Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
+    let st = Unix.fstat fd in
+    if st.st_kind <> S_REG || st.st_size > max_source then fail "source is not a bounded regular file";
+    let b = Buffer.create (min st.st_size 65536) and chunk = Bytes.create 8192 in
+    let rec read () =
+      match Unix.read fd chunk 0 (Bytes.length chunk) with
+      | 0 -> ()
+      | n -> Buffer.add_subbytes b chunk 0 n; if Buffer.length b > max_source then fail "source too large"; read ()
+    in
+    read ();
+    let s = Buffer.contents b in
+    if not (valid_utf8 s) then fail "source is not UTF-8";
+    s)
+
+let wait_ready readfds writefds deadline =
+  let remain = deadline -. now () in
+  if remain <= 0. then fail "timeout";
+  let r,w,_ = Unix.select readfds writefds [] remain in
+  if r = [] && w = [] then fail "timeout";
+  r,w
+
+let write_all fd s deadline =
+  let rec loop pos =
+    if pos < String.length s then begin
+      ignore (wait_ready [] [fd] deadline);
+      let n = try Unix.single_write_substring fd s pos (String.length s - pos) with
+        | Unix_error ((EAGAIN | EWOULDBLOCK | EINTR), _, _) -> 0 in
+      loop (pos+n)
+    end
+  in loop 0
+
+type reader = { fd : file_descr; mutable pending : string }
+let reader fd = {fd; pending=""}
+let read_line r deadline =
+  let buffer = Buffer.create 8192 in
+  let rec loop () =
+    match String.index_opt r.pending '\n' with
+    | Some i ->
+        if Buffer.length buffer + i > max_line then fail "message too large";
+        Buffer.add_substring buffer r.pending 0 i;
+        r.pending <- String.sub r.pending (i+1) (String.length r.pending-i-1);
+        Buffer.contents buffer
+    | None ->
+        if Buffer.length buffer + String.length r.pending > max_line then fail "message too large";
+        Buffer.add_string buffer r.pending;
+        r.pending <- "";
+        ignore (wait_ready [r.fd] [] deadline);
+        let b = Bytes.create 8192 in
+        let n = Unix.read r.fd b 0 8192 in
+        if n = 0 then fail "unexpected EOF";
+        r.pending <- Bytes.sub_string b 0 n;
+        loop ()
+  in loop ()
+
+let parse s = try Yojson.Safe.from_string s with _ -> fail "invalid JSON"
+let member k j = match j with `Assoc l -> (match List.assoc_opt k l with Some v -> v | None -> `Null) | _ -> `Null
+let required k = function
+  | `Assoc fields -> (match List.assoc_opt k fields with Some x -> x | None -> fail ("missing " ^ k))
+  | _ -> fail "expected object"
+let str = function `String s -> s | _ -> fail "invalid request"
+let send fd j deadline = write_all fd (Yojson.Safe.to_string j ^ "\n") deadline
+let error message = `Assoc ["verdict", `String "error"; "message", `String message;
+  "path", `Null; "sha256", `Null; "request_id", `Null; "worker_pid", `Null;
+  "generation", `Null; "elapsed_ms", `Null; "worker_ms", `Null; "diagnostics", `List []]
+
+let connect socket =
+  let fd = Unix.socket PF_UNIX SOCK_STREAM 0 in
+  try Unix.connect fd (ADDR_UNIX socket); Unix.set_nonblock fd; fd with e -> protect_close fd; raise e
+
+let rpc_until socket request deadline =
+  let fd = connect socket in
+  Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
+    send fd request deadline;
+    parse (read_line (reader fd) deadline))
+
+let rpc socket request = rpc_until socket request (now () +. get_timeout () +. 10.)
+
+type worker = {
+  pid : int;
+  input : file_descr;
+  output : reader;
+  stderr_thread : Thread.t;
+  generation : int;
+}
+
+let executable () =
+  let name = Option.value (Sys.getenv_opt "FCHECK_FSTAR") ~default:"fstar.exe" in
+  let candidates = if String.contains name '/' then [name] else
+    List.map (fun d -> Filename.concat d name)
+      (String.split_on_char ':' (Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin")) in
+  match List.find_opt (fun p -> try Unix.access p [X_OK]; true with _ -> false) candidates with
+  | Some p -> Unix.realpath p
+  | None -> fail "F* executable not found"
+
+let spawn_worker exe dir path generation =
+  let child_in, parent_in = Unix.pipe ~cloexec:true () in
+  let parent_out, child_out = Unix.pipe ~cloexec:true () in
+  let parent_err, child_err = Unix.pipe ~cloexec:true () in
+  let pid = match Unix.fork () with
+    | 0 ->
+        (try
+           ignore (Unix.setsid ()); Unix.chdir dir;
+           Unix.dup2 child_in Unix.stdin; Unix.dup2 child_out Unix.stdout; Unix.dup2 child_err Unix.stderr;
+           List.iter protect_close [child_in; parent_in; parent_out; child_out; parent_err; child_err];
+           Unix.execv exe [|exe; "--ide"; path|]
+         with _ -> exit 127)
+    | pid -> pid
+  in
+  List.iter protect_close [child_in; child_out; child_err];
+  Unix.set_nonblock parent_in;
+  let stderr_thread = Thread.create (fun () ->
+    let b = Bytes.create 4096 in
+    (try while Unix.read parent_err b 0 4096 <> 0 do () done with _ -> ());
+    protect_close parent_err) () in
+  {pid; input=parent_in; output=reader parent_out; stderr_thread; generation}
+
+let stop_worker w =
+  protect_close w.input;
+  (try Unix.kill (-w.pid) Sys.sigterm with _ -> ());
+  let deadline = now () +. 1. in
+  let rec reap () =
+    try match Unix.waitpid [WNOHANG] w.pid with
+      | 0, _ when now () < deadline -> ignore (Unix.select [] [] [] 0.01); reap ()
+      | 0, _ -> (try Unix.kill (-w.pid) Sys.sigkill with _ -> ()); ignore (Unix.waitpid [] w.pid)
+      | _ -> ()
+    with Unix_error (ECHILD, _, _) -> ()
+  in reap ();
+  (try Unix.kill (-w.pid) Sys.sigkill with _ -> ());
+  protect_close w.output.fd;
+  Thread.join w.stderr_thread
+
+let handshake ?(limit=get_timeout ()) w =
+  let j = parse (read_line w.output (now () +. limit)) in
+  let features = match member "features" j with `List xs -> xs | _ -> [] in
+  if member "kind" j <> `String "protocol-info" || member "version" j <> `Int 3 ||
+     not (List.mem (`String "full-buffer") features) then fail "unsupported IDE protocol"
+
+let json_int = function
+  | `Int n when n >= 0 -> string_of_int n
+  | `Intlit s when String.length s > 0 && String.for_all (fun c -> c >= '0' && c <= '9') s -> s
+  | _ -> fail "invalid diagnostic integer"
+let query_id s =
+  if String.length s > 256 then fail "query id too long";
+  List.init (String.length s) (fun i -> Char.code s.[i])
+let parse_range j =
+  let pair = function `List [a;b] -> json_int a, json_int b | _ -> fail "invalid diagnostic range" in
+  let bl,bc = pair (member "beg" j) and el,ec = pair (member "end" j) in
+  { Fold.filename = str (member "fname" j); begin_line = bl; begin_column = bc; end_line = el; end_column = ec }
+
+let parse_diagnostic j =
+  let code = match member "number" j with `Null -> None | x -> Some (json_int x) in
+  let ranges = match member "ranges" j with `Null -> [] | `List xs -> List.map parse_range xs | _ -> fail "invalid ranges" in
+  let level = str (member "level" j) in
+  if not (List.mem level ["error"; "warning"; "info"]) then fail "unknown diagnostic severity";
+  { Fold.level = level; code; message = str (member "message" j); ranges }
+
+let diagnostics = function
+  | `Null -> []
+  | `List xs -> List.map parse_diagnostic xs
+  | _ -> fail "invalid diagnostics"
+
+let json_range (r : Fold.range) =
+  let n x = `Intlit x in
+  `Assoc ["fname", `String r.filename; "beg", `List [n r.begin_line; n r.begin_column]; "end", `List [n r.end_line; n r.end_column]]
+
+let json_diagnostic (d : Fold.diagnostic) =
+  let extra = (match d.code with None -> [] | Some n -> ["code", `Intlit n]) @
+    (match d.ranges with [] -> [] | x :: _ -> ["range", json_range x; "ranges", `List (List.map json_range d.ranges)]) in
+  `Assoc (["severity", `String d.level; "message", `String d.message] @ extra)
+
+let decode_event j =
+  match member "kind" j with
+  | `String "response" ->
+      let id = query_id (str (member "query-id" j)) in
+      let ok = match member "status" j with
+        | `String "success" -> true | `String "failure" -> false | _ -> fail "invalid response status" in
+      Fold.Response (id, ok, diagnostics (required "response" j))
+  | `String "message" ->
+      let level = str (member "level" j) and contents = member "contents" j in
+      (match level with
+       | "progress" ->
+           let id = query_id (str (member "query-id" j)) in
+           (match member "stage" contents with
+            | `String "full-buffer-started" -> Fold.Started id
+            | `String "full-buffer-fragment-started" -> Fold.Fragment_started (id, parse_range (member "ranges" contents))
+            | `String "full-buffer-fragment-ok" -> Fold.Fragment_ok (id, parse_range (member "ranges" contents))
+            | `String "full-buffer-fragment-failed" -> Fold.Fragment_failed (id, parse_range (member "ranges" contents))
+            | `String "full-buffer-finished" -> Fold.Finished id
+            | _ -> fail "unknown progress event")
+       | "info" ->
+           ignore (str contents); Fold.Progress (query_id (str (member "query-id" j)))
+       | "error" | "warning" ->
+           let ds = match required "contents" j with
+             | `List (_ :: _ as xs) -> List.map parse_diagnostic xs
+             | _ -> fail "invalid diagnostic message contents" in
+           let ds = match ds with
+             | d :: rest when level = "error" && not (List.exists (fun d -> d.Fold.level = "error") ds) ->
+                 { d with Fold.level = "error" } :: rest
+             | _ -> ds in
+           (match required "query-id" j with
+            | `String "?" -> Fold.Global_diagnostics ds
+            | `String id -> Fold.Response (query_id id, level <> "error", ds)
+            | _ -> fail "invalid diagnostic query id")
+       | _ -> fail "unknown message level")
+  | _ -> fail "unknown protocol event"
+
+let perform_check worker path id started source =
+  let digest = hash source in
+  let state = ref (Fold.initial { Fold.id = query_id id; snapshot = source }) in
+  let request = `Assoc ["query-id", `String id; "query", `String "full-buffer";
+    "args", `Assoc ["kind", `String "full"; "code", `String source; "with-symbols", `Bool false]] in
+  let worker_started = now () in
+  let deadline = worker_started +. get_timeout () in
+  let worker_end = ref worker_started and discard = ref false and reason = ref None in
+  let count = ref 0 and bytes = ref 0 and diagnostic_count = ref 0 in
+  let rec apply event =
+    let s, actions = Fold.step !state event in
+    state := s;
+    List.iter (function
+      | Fold.Reread request ->
+          worker_end := now ();
+          let observed = try Some (snapshot path) with _ -> None in
+          apply (Fold.Snapshot_read (request.Fold.id, observed))
+      | Fold.Discard why -> reason := Some why; discard := true
+      | Fold.Restart -> discard := true) actions
+  in
+  let rec loop () =
+    incr count;
+    if !count > 100000 then fail "too many protocol events";
+    let line = read_line worker.output deadline in
+    bytes := !bytes + String.length line;
+    if !bytes > 32 * 1024 * 1024 then fail "protocol output too large";
+    let event = decode_event (parse line) in
+    (match event with
+     | Fold.Finished _ when worker.output.pending <> "" -> fail "unexpected output after finish"
+     | _ -> ());
+    (match event with
+     | Fold.Response (_, _, ds) | Fold.Global_diagnostics ds ->
+         diagnostic_count := !diagnostic_count + List.length ds;
+         if !diagnostic_count > 4096 then fail "too many diagnostics"
+     | _ -> ());
+    apply event;
+    match Fold.get_verdict !state with
+    | Fold.Pending -> loop ()
+    | _ -> ()
+  in
+  (try send worker.input request deadline; loop () with e ->
+    apply Fold.Protocol_error;
+    raise (Worker_protocol_failure (e, !discard)));
+  let ds = Fold.diagnostics !state in
+  let solver_failure = List.exists (fun d -> d.Fold.code = Some "17") ds in
+  let verdict = match Fold.get_verdict !state with
+    | Fold.Stale -> "stale"
+    | _ when solver_failure ->
+        discard := true;
+        reason := Some "compiler could not start SMT solver";
+        "error"
+    | Fold.Success -> "verified"
+    | Fold.Failure -> "failed"
+    | Fold.Protocol_error_verdict | Fold.Pending -> "error" in
+  let result = `Assoc ([
+    "verdict", `String verdict; "path", `String path; "sha256", `String digest;
+    "request_id", `String id; "worker_pid", `Int worker.pid; "generation", `Int worker.generation;
+    "elapsed_ms", `Float ((now () -. started) *. 1000.);
+    "worker_ms", `Float (max 0. ((!worker_end -. worker_started) *. 1000.));
+    "diagnostics", `List (List.map json_diagnostic ds);
+    "retryable", `Bool (verdict = "stale")] @
+    (match !reason with Some s -> ["message", `String s] | None -> [])) in
+  result, !discard
+
+let output j = print_endline (Yojson.Safe.to_string j)
+let output_readable j =
+  let text = function `String s -> s | `Int n -> string_of_int n | `Intlit s -> s | _ -> "?" in
+  match member "verdict" j with
+  | `String "verified" -> Printf.printf "Verified %s\n" (text (member "path" j))
+  | `String "failed" ->
+      (match member "diagnostics" j with
+       | `List (_ :: _ as ds) -> List.iter (fun d ->
+           let loc = match member "range" d with
+             | `Assoc _ as r ->
+                 (match member "beg" r with
+                  | `List [line; col] -> Printf.sprintf "%s:%s:%s: " (text (member "fname" r)) (text line) (text col)
+                  | _ -> "")
+             | _ -> "" in
+           let code = match member "code" d with `Null -> "" | c -> " " ^ text c in
+           Printf.printf "%s%s%s: %s\n" loc (text (member "severity" d)) code (text (member "message" d));
+           (match member "context" d with
+            | `List xs -> List.iter (fun x -> Printf.printf "  %s\n" (text x)) xs
+            | _ -> ())) ds
+       | _ -> print_endline "Verification failed")
+  | _ -> Printf.printf "Inconclusive: %s\n" (text (member "message" j))
+
+let exit_of_result j = match member "verdict" j with
+  | `String "verified" -> 0 | `String "failed" -> 1 | _ -> 2
+
+let describe_exception = function
+  | Error s -> s
+  | Unix_error (e, fn, _) -> fn ^ ": " ^ Unix.error_message e
+  | e -> Printexc.to_string e
+
+let idle_timeout () =
+  match Sys.getenv_opt "FCHECK_IDLE_TIMEOUT_MS" with
+  | None -> 600.
+  | Some s ->
+      (match int_of_string_opt s with
+       | Some n when n >= 100 && n <= 86400000 -> float n /. 1000.
+       | _ -> fail "FCHECK_IDLE_TIMEOUT_MS must be between 100 and 86400000")
+
+let serve project dir socket lock path ready idle =
+  let exe = executable () in
+  let lockfd = lock_file lock in
+  (try Unix.lockf lockfd F_TLOCK 0 with
+   | Unix_error ((EAGAIN | EACCES), _, _) -> protect_close lockfd; raise Startup_contended
+   | e -> protect_close lockfd; raise e);
+  let listener = ref None and worker = ref None in
+  let generation = ref 0 and request_id = ref 0 in
+  let dispose () = match !worker with None -> () | Some w -> worker := None; stop_worker w in
+  let start_worker () =
+    incr generation;
+    let w = spawn_worker exe dir path !generation in
+    (try handshake w with e -> stop_worker w; raise e);
+    worker := Some w; w
+  in
+  let cleaned = ref false in
+  let cleanup () =
+    if not !cleaned then begin
+      cleaned := true;
+      Option.iter protect_close !listener;
+      listener := None;
+      (try Unix.unlink socket with Unix_error (ENOENT, _, _) -> ());
+      dispose ();
+      protect_close lockfd
+    end
+  in
+  Fun.protect ~finally:cleanup (fun () ->
+    (try Unix.unlink socket with Unix_error (ENOENT, _, _) -> ());
+    let server = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
+    listener := Some server;
+    Unix.bind server (ADDR_UNIX socket); Unix.chmod socket 0o600; Unix.listen server 64;
+    ignore (start_worker ());
+    send ready (`Assoc ["verdict", `String "ready"; "path", `String path]) (now () +. 5.);
+    protect_close ready;
+    let running = ref true in
+    while !running do
+      let readable, _, _ = Unix.select [server] [] [] idle in
+      if readable = [] then running := false
+      else begin
+      let client, _ = Unix.accept ~cloexec:true server in
+      Unix.set_nonblock client;
+      Fun.protect ~finally:(fun () -> protect_close client) (fun () ->
+        try
+          let j = parse (read_line (reader client) (now () +. 5.)) in
+          let cmd = str (member "command" j) in
+          let result = match cmd with
+            | "status" ->
+                `Assoc ["verdict", `String "ready"; "path", `String path; "project", `String project;
+                        "worker_pid", (match !worker with Some w -> `Int w.pid | None -> `Null);
+                        "generation", `Int !generation]
+            | "check" ->
+                if str (member "path" j) <> path then fail "target does not match running session";
+                incr request_id;
+                let id = string_of_int !request_id and started = now () in
+                let source = ref None and selected = ref None in
+                (try
+                   let contents = snapshot path in
+                   source := Some contents;
+                   (match !worker with
+                    | Some w when fst (Unix.waitpid [WNOHANG] w.pid) <> 0 -> dispose ()
+                    | _ -> ());
+                   let w = match !worker with Some w -> w | None -> start_worker () in
+                   selected := Some w;
+                   let result, discard = perform_check w path id started contents in
+                   if discard then dispose ();
+                   result
+                 with e ->
+                   let cause = match e with
+                     | Worker_protocol_failure (cause, discard) -> if discard then dispose (); cause
+                     | e -> e in
+                   `Assoc ["verdict", `String "error"; "message", `String (describe_exception cause);
+                     "path", `String path; "sha256", (match !source with Some s -> `String (hash s) | None -> `Null);
+                     "request_id", `String id; "worker_pid", (match !selected with Some w -> `Int w.pid | None -> `Null);
+                     "generation", (match !selected with Some w -> `Int w.generation | None -> `Null);
+                     "elapsed_ms", `Float (max 0. ((now () -. started) *. 1000.));
+                     "worker_ms", `Null; "diagnostics", `List []])
+            | "stop" ->
+                running := false;
+                cleanup ();
+                `Assoc ["verdict", `String "stopped"]
+            | _ -> fail "unknown command"
+          in
+          send client result (now () +. 5.)
+        with e ->
+          (try send client (error (describe_exception e)) (now () +. 5.) with _ -> ()))
+      end
+    done)
+
+let start_service project dir socket lock path =
+  let limit = get_timeout () in
+  let idle = idle_timeout () in
+  let deadline = now () +. limit in
+  let rec attempt () =
+    let readfd, writefd = Unix.pipe ~cloexec:true () in
+    match Unix.fork () with
+    | 0 ->
+        protect_close readfd;
+        ignore (Unix.setsid ());
+        let null = Unix.openfile "/dev/null" [O_RDWR] 0 in
+        Unix.dup2 null Unix.stdin; Unix.dup2 null Unix.stdout; Unix.dup2 null Unix.stderr;
+        if null <> Unix.stdin && null <> Unix.stdout && null <> Unix.stderr then protect_close null;
+        (try serve project dir socket lock path writefd idle with e ->
+           let result = match e with
+             | Startup_contended -> `Assoc ["verdict", `String "error"; "message", `String "service startup lock is held";
+                                           "startup_lock_contended", `Bool true]
+             | _ -> error (describe_exception e) in
+           (try send writefd result (now () +. 1.) with _ -> ());
+           protect_close writefd);
+        exit 0
+    | pid ->
+        protect_close writefd;
+        let result =
+          try parse (read_line (reader readfd) (now () +. limit +. 5.))
+          with e -> (try Unix.kill pid Sys.sigterm with _ -> ()); protect_close readfd; raise e in
+        protect_close readfd;
+        if member "verdict" result = `String "ready" then result
+        else begin
+          ignore (Unix.waitpid [] pid);
+          if member "startup_lock_contended" result = `Bool true then existing result else result
+        end
+  and existing result =
+    if now () >= deadline then result
+    else
+      try
+        let status = rpc_until socket (`Assoc ["command", `String "status"]) deadline in
+        if member "verdict" status = `String "ready" && member "path" status = `String path then status else result
+      with _ ->
+        let fd = lock_file lock in
+        let held = Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
+          try Unix.lockf fd F_TLOCK 0; false with Unix_error ((EACCES | EAGAIN), _, _) -> true) in
+        if held then (ignore (Unix.select [] [] [] (min 0.05 (max 0. (deadline -. now ())))); existing result)
+        else if now () < deadline then attempt () else result
+  in attempt ()
+
+let shorthand_check project dir socket lock path =
+  let fd =
+    try connect socket with
+    | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
+        let result = start_service project dir socket lock path in
+        if member "verdict" result <> `String "ready" then
+          fail (match member "message" result with `String s -> s | _ -> "could not start service");
+        connect socket
+  in
+  Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
+    let deadline = now () +. get_timeout () +. 10. in
+    send fd (`Assoc ["command", `String "check"; "path", `String path]) deadline;
+    parse (read_line (reader fd) deadline))
+
+let check_caller_path original canonical result =
+  let unchanged = try target original = canonical with _ -> false in
+  if unchanged then result
+  else match result with
+    | `Assoc fields ->
+        `Assoc (["verdict", `String "stale"; "message", `String "target path changed during verification";
+                 "retryable", `Bool true] @
+                List.filter (fun (key, _) -> not (List.mem key ["verdict"; "message"; "retryable"])) fields)
+    | _ -> fail "invalid check result"
+
+let command_output exe args limit =
+  let readfd, writefd = Unix.pipe ~cloexec:true () in
+  let pid = try Unix.fork () with e -> protect_close readfd; protect_close writefd; raise e in
+  if pid = 0 then begin
+    (try
+       ignore (Unix.setsid ());
+       let null = Unix.openfile "/dev/null" [O_RDONLY] 0 in
+       Unix.dup2 null Unix.stdin; Unix.dup2 writefd Unix.stdout; Unix.dup2 writefd Unix.stderr;
+       List.iter protect_close [null; readfd; writefd];
+       Unix.execv exe (Array.of_list (exe :: args))
+     with _ -> Unix._exit 127)
+  end;
+  protect_close writefd;
+  let reaped = ref false in
+  let kill_group () =
+    (try Unix.kill (-pid) Sys.sigkill with _ -> ());
+    if not !reaped then (try Unix.kill pid Sys.sigkill with _ -> ()) in
+  Fun.protect ~finally:(fun () ->
+    kill_group ();
+    if not !reaped then (try ignore (Unix.waitpid [] pid) with _ -> ());
+    protect_close readfd) (fun () ->
+    Unix.set_nonblock readfd;
+    let deadline = now () +. limit and buffer = Buffer.create 1024 and bytes = Bytes.create 4096 in
+    let status = ref None and eof = ref false in
+    while !status = None || not !eof do
+      if !status = None then begin
+        let p, s = Unix.waitpid [WNOHANG] pid in
+        if p <> 0 then (reaped := true; status := Some s; kill_group ())
+      end;
+      if !status = None || not !eof then begin
+        let remaining = deadline -. now () in
+        if remaining <= 0. then fail "version probe timed out";
+        let ready, _, _ = Unix.select (if !eof then [] else [readfd]) [] [] (min 0.05 remaining) in
+        if ready <> [] then
+          (try
+             let n = Unix.read readfd bytes 0 (Bytes.length bytes) in
+             if n = 0 then eof := true else begin
+               Buffer.add_subbytes buffer bytes 0 n;
+               if Buffer.length buffer > 65536 then fail "version output too large"
+             end
+           with Unix_error ((EAGAIN | EWOULDBLOCK | EINTR), _, _) -> ())
+      end
+    done;
+    match !status with
+    | Some (WEXITED 0) ->
+        let text = String.trim (Buffer.contents buffer) in
+        if text = "" then fail "empty version output" else text
+    | _ -> fail "F* version command failed")
+
+let doctor_runtime () =
+  ignore (get_timeout ());
+  ignore (idle_timeout ());
+  let _, dir, _, _ = runtime () in
+  let path = Filename.temp_file ~temp_dir:dir "d" "" in
+  Fun.protect ~finally:(fun () -> try Unix.unlink path with _ -> ()) (fun () ->
+    let lock = lock_file path in
+    Fun.protect ~finally:(fun () -> protect_close lock) (fun () -> Unix.lockf lock F_TLOCK 0);
+    Unix.unlink path;
+    let server = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
+    Fun.protect ~finally:(fun () -> protect_close server) (fun () ->
+      Unix.bind server (ADDR_UNIX path); Unix.chmod path 0o600; Unix.listen server 1;
+      let client = connect path in
+      Fun.protect ~finally:(fun () -> protect_close client) (fun () ->
+        let peer, _ = Unix.accept ~cloexec:true server in protect_close peer));
+    "Private runtime directory, lock and local socket are usable")
+
+let doctor_protocol exe =
+  let dir = Clean.temp_dir () in
+  Fun.protect ~finally:(fun () -> try Clean.remove_tree dir with _ -> ()) (fun () ->
+    let path = Filename.concat dir "FcheckDoctor.fst" in
+    let oc = open_out path in
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module FcheckDoctor\n");
+    let worker = spawn_worker exe dir path 0 in
+    Fun.protect ~finally:(fun () -> stop_worker worker) (fun () ->
+      handshake ~limit:(min (get_timeout ()) 10.) worker;
+      "F* IDE protocol v3 supports full-buffer"))
+
+let doctor_solver exe =
+  let source = "module FcheckDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
+  let result = Clean.check ~path:"/tmp/FcheckDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
+      ~executable:exe ~snapshot:(fun _ -> source) in
+  match member "verdict" result with
+  | `String "verified" -> "F* verified a solver-backed proof"
+  | _ ->
+      let detail = match member "message" result with
+        | `String s -> s
+        | _ -> (match member "diagnostics" result with
+          | `List (d :: _) -> (match member "message" d with `String s -> s | _ -> "proof probe failed")
+          | _ -> "proof probe failed") in
+      fail detail
+
+let doctor () =
+  let exe = try Ok (executable ()) with e -> Error (describe_exception e) in
+  let require_exe () = match exe with Ok p -> p | Error s -> fail s in
+  let probe name advice f =
+    let ok, message = try true, f () with e -> false, describe_exception e ^ "; " ^ advice in
+    name, ok, `Assoc ["ok", `Bool ok; "message", `String message] in
+  let checks = [
+    probe "toolchain" "install F* or set FCHECK_FSTAR to the compiler executable" (fun () ->
+      let exe = require_exe () in
+      let version = command_output exe ["--version"] (min (get_timeout ()) 10.) in
+      exe ^ ": " ^ version);
+    probe "solver" "check the F* solver configuration and install its supported Z3" (fun () -> doctor_solver (require_exe ()));
+    probe "protocol" "install an F* with IDE protocol v3 and full-buffer support" (fun () -> doctor_protocol (require_exe ()));
+    probe "runtime" "check runtime directory ownership, permissions and socket support" doctor_runtime;
+  ] in
+  let ok = List.for_all (fun (_, good, _) -> good) checks in
+  ok, `Assoc ["verdict", `String (if ok then "ready" else "error");
+              "checks", `Assoc (List.map (fun (name, _, detail) -> name, detail) checks)]
+
+let json_output = ref true
+
+let main () =
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  ignore (Unix.umask 0o077);
+  let command = match Array.to_list Sys.argv with
+    | [_; "doctor"] | [_; "doctor"; "--json"] ->
+        let ok, result = doctor () in
+        if Array.exists ((=) "--json") Sys.argv then output result
+        else (match member "checks" result with
+          | `Assoc checks -> List.iter (fun (name, check) ->
+              let mark = if member "ok" check = `Bool true then "ok" else "error" in
+              let message = match member "message" check with `String s -> s | _ -> "unknown" in
+              Printf.printf "%s: %s: %s\n" name mark message) checks
+          | _ -> ());
+        if ok then 0 else 2
+    | [_; "start"; p] ->
+        let project, dir, socket, lock = runtime () in
+        let p = target p in
+        let result = start_service project dir socket lock p in
+        output result;
+        if member "verdict" result = `String "ready" then 0 else 2
+    | [_; "check"; p; "--json"] | [_; "check"; "--json"; p] ->
+        let _, _, socket, _ = runtime () in
+        let path = target p in
+        let result = rpc socket (`Assoc ["command", `String "check"; "path", `String path]) in
+        let result = check_caller_path p path result in
+        output result; exit_of_result result
+    | [_; "status"] | [_; "stop"] as args ->
+        let _, _, socket, _ = runtime () in
+        let cmd = List.nth args 1 in
+        let result = rpc socket (`Assoc ["command", `String cmd]) in
+        output result;
+        if member "verdict" result = `String (if cmd = "stop" then "stopped" else "ready") then 0 else 2
+    | [_; p; "--clean"] | [_; p; "--clean"; "--json"] | [_; p; "--json"; "--clean"] ->
+        json_output := Array.exists ((=) "--json") Sys.argv;
+        let path = target p in
+        let source = snapshot path in
+        let result = Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot in
+        let result = check_caller_path p path result in
+        (if !json_output then output else output_readable) result;
+        exit_of_result result
+    | [_; p] | [_; p; "--json"] when p <> "check" && p <> "start" && not (String.starts_with ~prefix:"-" p) ->
+        json_output := Array.exists ((=) "--json") Sys.argv;
+        let project, dir, socket, lock = runtime () in
+        let path = target p in
+        let result = shorthand_check project dir socket lock path in
+        let result = check_caller_path p path result in
+        (if !json_output then output else output_readable) result;
+        exit_of_result result
+    | _ -> fail "usage: fcheck FILE [--clean] [--json] | start FILE | check FILE --json | status | stop | doctor [--json]"
+  in command
+
+let () =
+  try exit (main ()) with e ->
+    let message = describe_exception e in
+    prerr_endline ("fcheck: " ^ message);
+    (if !json_output then output else output_readable) (error message);
+    exit 2

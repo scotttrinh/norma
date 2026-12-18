@@ -1,0 +1,5 @@
+{"query-id": "1", "query": "full-buffer", "args": {"kind": "full", "code": "module Rules\nlet adjust (x cap:int) : Tot (y:int{y <= cap}) =\n  if x > cap then cap else x\n", "with-symbols": false}}
+{"query-id": "2", "query": "full-buffer", "args": {"kind": "full", "code": "module Rules\nlet adjust (x cap:int) : Tot (y:int{y <= cap}) =\n  if x > cap then x else x\n", "with-symbols": false}}
+{"query-id": "3", "query": "full-buffer", "args": {"kind": "full", "code": "module Rules\nlet adjust (x cap:int) : Tot (y:int{y <= cap}) =\n  if x > cap then cap else x\n", "with-symbols": false}}
+{"query-id": "4", "query": "full-buffer", "args": {"kind": "full", "code": "module Rules\nlet adjust (x cap:int) : Tot (y:int{y <= cap}) =\n  if x > cap then cap else x\n", "with-symbols": false}}
+{"query-id": "5", "query": "full-buffer", "args": {"kind": "full", "code": "module Rules\nlet adjust (x cap:int) : Tot (y:int{y <= cap}) =\n  if x > cap then cap else x\nlet =\n", "with-symbols": false}}

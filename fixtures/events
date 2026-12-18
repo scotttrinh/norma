@@ -1,0 +1,36 @@
+{"kind":"protocol-info","version":3,"features":["autocomplete","autocomplete/context","compute","compute/reify","compute/pure-subterms","describe-protocol","describe-repl","exit","lookup","lookup/context","lookup/documentation","lookup/definition","peek","pop","push","push-partial-checked-file","search","segment","vfs-add","tactic-ranges","interrupt","progress","full-buffer","format","restart-solver","cancel","fly-deps"]}
+{"kind":"message","query-id":"1","level":"progress","contents":{"stage":"full-buffer-started"}}
+{"kind":"message","query-id":"1","level":"info","contents":"Parsed 2 declarations\n"}
+{"kind":"message","query-id":"1.1","level":"progress","contents":{"stage":"full-buffer-fragment-started","ranges":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]}}}
+{"kind":"message","query-id":"1.2","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-digest":"43b423efe6f4ed675fab01c1b95e0034"}}}
+{"kind":"response","query-id":"1.2","status":"success","response":[]}
+{"kind":"message","query-id":"1.3","level":"progress","contents":{"stage":"full-buffer-fragment-started","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]}}}
+{"kind":"message","query-id":"1.4","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-digest":"162b7d9555346638c7e26a4bf940713d"}}}
+{"kind":"response","query-id":"1.4","status":"success","response":[]}
+{"kind":"message","query-id":"1.4","level":"progress","contents":{"stage":"full-buffer-finished"}}
+{"kind":"message","query-id":"2","level":"progress","contents":{"stage":"full-buffer-started"}}
+{"kind":"message","query-id":"2","level":"info","contents":"Parsed 2 declarations\n"}
+{"kind":"message","query-id":"2","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-digest":"43b423efe6f4ed675fab01c1b95e0034"}}}
+{"kind":"response","query-id":"2.1","status":"success","response":null}
+{"kind":"message","query-id":"2.2","level":"progress","contents":{"stage":"full-buffer-fragment-started","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,26]}}}
+{"kind":"message","query-id":"2.3","level":"progress","contents":{"stage":"full-buffer-fragment-failed","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,26]}}}
+{"kind":"response","query-id":"2.3","status":"failure","response":[{"level":"error","number":19,"message":"- Subtyping check failed\n- Expected type y: int{y <= cap} got type int\n- The SMT solver could not prove the query.\n- Failed to prove: x <= cap\n- In context:\n    x: Prims.int\n    cap: Prims.int\n    x > cap = true\n    x > cap == true\n- See also Rules.fst(2,36-2,44)\n","ranges":[{"fname":"/probe/Rules.fst","beg":[3,18],"end":[3,19]},{"fname":"/probe/Rules.fst","beg":[2,36],"end":[2,44]}]}]}
+{"kind":"message","query-id":"2.3","level":"progress","contents":{"stage":"full-buffer-finished"}}
+{"kind":"message","query-id":"3","level":"progress","contents":{"stage":"full-buffer-started"}}
+{"kind":"message","query-id":"3","level":"info","contents":"Parsed 2 declarations\n"}
+{"kind":"message","query-id":"3","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-digest":"43b423efe6f4ed675fab01c1b95e0034"}}}
+{"kind":"message","query-id":"3.1","level":"progress","contents":{"stage":"full-buffer-fragment-started","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]}}}
+{"kind":"message","query-id":"3.2","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-digest":"162b7d9555346638c7e26a4bf940713d"}}}
+{"kind":"response","query-id":"3.2","status":"success","response":[]}
+{"kind":"message","query-id":"3.2","level":"progress","contents":{"stage":"full-buffer-finished"}}
+{"kind":"message","query-id":"4","level":"progress","contents":{"stage":"full-buffer-started"}}
+{"kind":"message","query-id":"4","level":"info","contents":"Parsed 2 declarations\n"}
+{"kind":"message","query-id":"4","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-digest":"43b423efe6f4ed675fab01c1b95e0034"}}}
+{"kind":"message","query-id":"4","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-digest":"162b7d9555346638c7e26a4bf940713d"}}}
+{"kind":"message","query-id":"4","level":"progress","contents":{"stage":"full-buffer-finished"}}
+{"kind":"message","query-id":"5","level":"progress","contents":{"stage":"full-buffer-started"}}
+{"kind":"message","query-id":"5","level":"info","contents":"Parsed 2 declarations\n"}
+{"kind":"message","query-id":"5","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[1,0],"end":[1,12]},"code-digest":"43b423efe6f4ed675fab01c1b95e0034"}}}
+{"kind":"message","query-id":"5","level":"progress","contents":{"stage":"full-buffer-fragment-ok","ranges":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-fragment":{"range":{"fname":"Rules.fst","beg":[2,0],"end":[3,28]},"code-digest":"162b7d9555346638c7e26a4bf940713d"}}}
+{"kind":"response","query-id":"5","status":"failure","response":[{"level":"error","number":168,"message":"- Syntax error\n","ranges":[{"fname":"/probe/Rules.fst","beg":[4,5],"end":[4,5]}]}]}
+{"kind":"message","query-id":"5","level":"progress","contents":{"stage":"full-buffer-finished"}}

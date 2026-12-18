@@ -1,0 +1,14 @@
+/build/
+/fcheck
+/daemon.cmi
+/daemon.cmx
+/daemon.o
+/clean.cmi
+/clean.cmx
+/clean.o
+/Fold_test.cmi
+/Fold_test.cmx
+/Fold_test.o
+__pycache__/
+
+/.workspaces/
