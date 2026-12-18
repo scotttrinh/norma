@@ -18,7 +18,7 @@ def emit(event):
 
 
 def log(request):
-    if path := os.environ.get('FCHECK_FAKE_LOG'):
+    if path := os.environ.get('FSTCHECK_FAKE_LOG'):
         with open(path, 'a') as stream:
             stream.write(json.dumps({'pid': os.getpid(), 'request': request}) + '\n')
 
@@ -38,7 +38,7 @@ def replay(number, query_id, *, skip_start=False):
 
 if '--ide' not in sys.argv:
     sys.exit(2)
-startup = os.environ.get('FCHECK_FAKE_START')
+startup = os.environ.get('FSTCHECK_FAKE_START')
 if startup == 'eof':
     sys.exit(0)
 if startup == 'malformed':
@@ -49,10 +49,10 @@ if startup == 'wrong-version':
     emit({'kind': 'protocol-info', 'version': 999, 'features': ['full-buffer']})
     time.sleep(120)
     sys.exit(0)
-if path := os.environ.get('FCHECK_FAKE_PID_FILE'):
+if path := os.environ.get('FSTCHECK_FAKE_PID_FILE'):
     Path(path).write_text(str(os.getpid()))
 emit(events[0])
-if os.environ.get('FCHECK_FAKE_PRE_READ_HANG'):
+if os.environ.get('FSTCHECK_FAKE_PRE_READ_HANG'):
     time.sleep(120)
 previous = None
 for line in sys.stdin:

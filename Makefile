@@ -3,7 +3,7 @@ OCAMLFIND ?= ocamlfind
 PACKAGES = unix,threads,yojson,sha,zarith
 
 .PHONY: all verify extract test clean
-all: fcheck
+all: fstcheck
 
 build:
 	mkdir -p build
@@ -14,15 +14,15 @@ verify: | build
 extract: verify
 	$(FSTAR) --cache_dir build --codegen OCaml --custard_entry_module Fold --custard_split --odir build Fold.fst
 
-fcheck: Fold.fst clean.ml daemon.ml Makefile
+fstcheck: Fold.fst clean.ml daemon.ml Makefile
 	$(MAKE) extract
 	$(OCAMLFIND) ocamlopt -package $(PACKAGES) -linkpkg -I build build/Fold.ml clean.ml daemon.ml -o $@
 
-test: fcheck Fold_test.ml
+test: fstcheck Fold_test.ml
 	$(OCAMLFIND) ocamlopt -package yojson -linkpkg -I build build/Fold.ml Fold_test.ml -o build/fold-test
 	./build/fold-test
-	FCHECK_TEST_MODE=fake python3 tests/test_e2e.py
-	FCHECK_TEST_MODE=real python3 tests/test_e2e.py
+	FSTCHECK_TEST_MODE=fake python3 tests/test_e2e.py
+	FSTCHECK_TEST_MODE=real python3 tests/test_e2e.py
 	python3 tests/test_shorthand.py
 	python3 tests/test_clean.py
 	python3 tests/test_differential.py
@@ -32,8 +32,8 @@ test: fcheck Fold_test.ml
 	python3 tests/test_doctor.py
 
 clean:
-	rm -rf build fcheck daemon.cmi daemon.cmx daemon.o clean.cmi clean.cmx clean.o Fold_test.cmi Fold_test.cmx Fold_test.o
+	rm -rf build fstcheck daemon.cmi daemon.cmx daemon.o clean.cmi clean.cmx clean.o Fold_test.cmi Fold_test.cmx Fold_test.o
 
 .PHONY: demo
-demo: fcheck
+demo: fstcheck
 	python3 demo.py

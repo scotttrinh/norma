@@ -7,20 +7,20 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fcheck'
+CLI = ROOT / 'fstcheck'
 
 
 class SolverFailure(unittest.TestCase):
     def test_missing_solver_is_inconclusive(self):
-        with tempfile.TemporaryDirectory(prefix='fcheck-no-solver-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='fstcheck-no-solver-') as tmp:
             work = Path(tmp)
             (work / 'Rules.fst').write_text((ROOT / 'fixtures/Rules.fst').read_text())
             wrapper = work / 'fstar-wrapper'
             wrapper.write_text('#!/bin/sh\nexec fstar.exe --smt /nonexistent "$@"\n')
             wrapper.chmod(0o755)
             env = os.environ.copy()
-            env['FCHECK_FSTAR'] = str(wrapper)
-            env['FCHECK_TIMEOUT_MS'] = '10000'
+            env['FSTCHECK_FSTAR'] = str(wrapper)
+            env['FSTCHECK_TIMEOUT_MS'] = '10000'
             try:
                 for flags in (('--json',), ('--clean', '--json')):
                     with self.subTest(flags=flags):

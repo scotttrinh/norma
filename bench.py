@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-cli = Path(__file__).resolve().with_name('fcheck')
+cli = Path(__file__).resolve().with_name('fstcheck')
 original = Path(sys.argv[1]).read_bytes()
 
 

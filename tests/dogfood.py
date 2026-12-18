@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-cli = os.environ.get('FCHECK_CLI', str(root / 'fcheck'))
+cli = os.environ.get('FSTCHECK_CLI', str(root / 'fstcheck'))
 source = (root / 'Fold.fst').read_bytes()
 claim = b'observed == s.active.snapshot /\\ not s.failed'
 if source.count(claim) != 1:

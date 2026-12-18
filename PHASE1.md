@@ -1,6 +1,6 @@
-# Phase 1: fcheck for coding agents
+# Phase 1: fstcheck for coding agents
 
-An agent saves a standalone F* file, runs `fcheck File.fst` in a new shell, and gets a trustworthy answer about those bytes. No editor, startup command or protocol knowledge required. Before finishing it runs `fcheck File.fst --clean` and the project's normal verification command.
+An agent saves a standalone F* file, runs `fstcheck File.fst` in a new shell, and gets a trustworthy answer about those bytes. No editor, startup command or protocol knowledge required. Before finishing it runs `fstcheck File.fst --clean` and the project's normal verification command.
 
 The baseline on the supplied 300-rule Rules.fst was 21.2 ms median through CLI exit for rule299, 861.1 ms for rule150 and 1721.3 ms for rule0 on Linux arm64. Keep the warm last-rule median below 100 ms on that machine. Correctness takes priority. Don't promise speedups for early edits.
 
@@ -8,8 +8,8 @@ The baseline on the supplied 300-rule Rules.fst was 21.2 ms median through CLI e
 
 Build and test one behavior at a time. Keep explicit `start`, `check FILE --json`, `status` and `stop` for scripts. The new shorthand is the default for agents.
 
-- [x] `fcheck FILE [--json]` checks first, starting a worker only when the service is absent. Concurrent cold clients converge on one worker. Never retry a request after an ambiguous send. Reject a different target. Recover from a dead worker on the next request.
-- [x] `fcheck FILE --clean [--json]` verifies independently with a fresh non-IDE compiler, even without a service. Check identical bytes, confirm the disk snapshot before returning and leave any warm worker untouched. Do not interpret compiler startup failure or timeout as proof failure.
+- [x] `fstcheck FILE [--json]` checks first, starting a worker only when the service is absent. Concurrent cold clients converge on one worker. Never retry a request after an ambiguous send. Reject a different target. Recover from a dead worker on the next request.
+- [x] `fstcheck FILE --clean [--json]` verifies independently with a fresh non-IDE compiler, even without a service. Check identical bytes, confirm the disk snapshot before returning and leave any warm worker untouched. Do not interpret compiler startup failure or timeout as proof failure.
 - [x] Print one short success line or located diagnostics with error code, obligation and context. Keep full structured diagnostics in JSON. Exit 0 for accepted, 1 for rejected, 2 for inconclusive. No stale success.
 - [x] Reap idle workers after ten minutes by default. Make the timeout configurable. Never expire an active check. `doctor` reports toolchain, solver, protocol and runtime problems with actionable messages.
 - [x] Package a native CLI for Linux arm64 and x86_64 with pinned runtime requirements. Smoke test each in a clean sandbox without build tools. Check that separate shell commands retain the same PID. Document a persistent-process fallback for sandboxes that kill background children.

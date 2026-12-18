@@ -1,22 +1,19 @@
-# fcheck
+# fstcheck
 
-`fcheck` keeps a private F* IDE worker for feedback on one standalone `.fst` file. Each request checks a full-file snapshot. It is not a watcher, an LSP server, or a replacement for project verification. The verified F* fold is extracted and linked into the native executable; OCaml handles process, socket, JSON, and filesystem boundaries.
+`fstcheck` keeps a private F* IDE worker for feedback on one standalone `.fst` file. Each request checks a full-file snapshot. It is not a watcher, an LSP server, or a replacement for project verification. The verified F* fold is extracted and linked into the native executable; OCaml handles process, socket, JSON, and filesystem boundaries.
 
 ## Build and demo
 
-Run `make` in the pinned Linux environment described in [SETUP.md](SETUP.md). For example:
+Use Nix with flakes enabled. Run `nix develop` or, with direnv hooked into your shell, review `.envrc` and run `direnv allow` once. The shell supplies F*, its bundled solver, OCaml and the build tools. See [development and CI](SETUP.md) for the full test and benchmark commands, or [Linux images](package/README.md) for a runtime without build tools.
 
 ```sh
-mkdir -p /tmp/fcheck-demo
-cp fixtures/Rules.fst /tmp/fcheck-demo/Rules.fst
-cd /tmp/fcheck-demo
-/path/to/fcheck Rules.fst          # starts a worker if absent
-# Edit Rules.fst, then check again.
-/path/to/fcheck Rules.fst
-/path/to/fcheck Rules.fst --clean  # fresh compiler, independent of the worker
-/path/to/fcheck status
-/path/to/fcheck doctor             # toolchain, solver, protocol and runtime checks
-/path/to/fcheck stop
+make
+./fstcheck doctor
+./fstcheck fixtures/Rules.fst
+./fstcheck fixtures/Rules.fst --clean
+./fstcheck status
+./fstcheck stop
+make demo
 ```
 
 Add `--json` to either check for structured output; `--clean` and `--json` can appear in either order after the file. Text output gives a short success or diagnostics. JSON includes the verdict, canonical path, snapshot SHA-256 and structured diagnostics; warm checks also report request ID, worker PID and generation, and timings. Exit status is 0 for compiler acceptance, 1 for rejection, and 2 for inconclusive results such as stale snapshots, unavailable services, compiler or solver startup failures, or timeouts. A stale result means the file or resolution of the supplied path changed during checking; run another check on the desired bytes. A transport failure after a request may have been sent is not retried automatically.
@@ -29,7 +26,7 @@ This prototype assumes one trusted Linux project, one standalone UTF-8 `.fst` ta
 
 The per-user, per-project local service serializes checks. It uses F* IDE protocol v3 `full-buffer` and treats a finished event—not a response or fragment count—as the completion boundary. Failures remain sticky. Protocol errors, malformed or truncated output, worker exit, and timeout fail closed; the affected worker is discarded rather than returning partial success. Diagnostics are forwarded from F*, and may contain source ranges and error codes.
 
-`FCHECK_FSTAR` chooses the verifier executable (default `fstar.exe`) and `FCHECK_TIMEOUT_MS` sets the timeout in milliseconds (100–600000, default 120000). `FCHECK_IDLE_TIMEOUT_MS` sets service idle time in milliseconds (100–86400000, default 600000). Set them before starting the service; clean checks and doctor read their applicable settings for each invocation. Doctor limits each compiler probe to the smaller of `FCHECK_TIMEOUT_MS` and ten seconds. The override executes the named program directly, not through a shell; use only a trusted executable. Deadlines and timings use the system wall clock, so clock adjustments can affect them.
+`FSTCHECK_FSTAR` chooses the verifier executable (default `fstar.exe`) and `FSTCHECK_TIMEOUT_MS` sets the timeout in milliseconds (100–600000, default 120000). `FSTCHECK_IDLE_TIMEOUT_MS` sets service idle time in milliseconds (100–86400000, default 600000). Set them before starting the service; clean checks and doctor read their applicable settings for each invocation. Doctor limits each compiler probe to the smaller of `FSTCHECK_TIMEOUT_MS` and ten seconds. The override executes the named program directly, not through a shell; use only a trusted executable. Deadlines and timings use the system wall clock, so clock adjustments can affect them.
 
 ## Proof and trust boundary
 
@@ -39,4 +36,4 @@ These are transition proofs, not a proof of the verifier or the Unix service. Th
 
 ## License
 
-fcheck is licensed under the [Apache License, Version 2.0](LICENSE). The upstream F* test corpus and third-party runtime components retain their own licenses.
+fstcheck is licensed under the [Apache License, Version 2.0](LICENSE). The upstream F* test corpus and third-party runtime components retain their own licenses.

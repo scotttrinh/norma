@@ -1,0 +1,47 @@
+name: Verify and benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify proofs, test CLI and benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: github/gh-actions-lock@verify/v0.5.1
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          determinate: false
+      - name: Audit workflows
+        run: nix develop --no-update-lock-file -c zizmor --offline .github/workflows
+      - name: Verify proofs and run integration tests
+        run: nix develop --no-update-lock-file -c make test
+      - name: Check the verifier and upstream corpus
+        run: |
+          nix develop --no-update-lock-file -c python3 tests/dogfood.py
+          nix develop --no-update-lock-file -c python3 tests/corpus.py
+      - name: Measure persistent and fresh verification
+        run: |
+          nix develop --no-update-lock-file -c python3 bench.py fixtures/workload/Rules.fst > benchmark.jsonl
+          jq -c 'select(.summary)' benchmark.jsonl
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: fstcheck-benchmark
+          path: benchmark.jsonl
+          if-no-files-found: error
+          retention-days: 30

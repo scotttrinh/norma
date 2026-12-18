@@ -1,4 +1,21 @@
-# Linux setup
+# Development and CI
+
+Install Nix with flakes enabled. From the project root, enter `nix develop` or use `direnv allow` after reviewing `.envrc` and installing the direnv shell hook. The flake targets Linux x86_64, Linux arm64 and Apple Silicon. Linux is the reference test platform. Keep `flake.lock` in version control. If Nix rejects the Git extension `extensions.relativeworktrees` in a Jujutsu checkout, use `nix develop "path:$PWD"` as `.envrc` does. This form can copy the initialized corpus into the Nix store. Run these commands in the development shell:
+
+```sh
+git submodule update --init --depth 1 corpus/FStar
+make test
+python3 tests/dogfood.py
+python3 tests/corpus.py
+python3 bench.py fixtures/workload/Rules.fst > /tmp/fstcheck-benchmark.jsonl
+zizmor --offline .github/workflows
+```
+
+The [workflow](.github/workflows/ci.yml) runs on pull requests, pushes to `main` and manual dispatch. It checks proofs, tests the CLI, compares upstream examples and measures all 26 benchmark snapshots. A verdict disagreement fails the job. Download `fstcheck-benchmark` from the run for raw JSON Lines and summaries. Compare timing trends on similar hardware rather than applying a local latency threshold to hosted runners.
+
+When changing an action, select its release tag, regenerate `.github/workflows/actions.lock` with [gh actions-lock](https://github.com/github/gh-actions-lock), review the SHA changes, then run `gh actions-lock --verify` and `zizmor --offline .github/workflows`. The workflow verifies the lock before entering the Nix environment.
+
+## Original Debian benchmark environment
 
 Test environment: Debian trixie arm64 under OrbStack, Apple M4 Pro, 14 visible CPUs, Linux 7.2.12. The [official F* release](https://github.com/FStarLang/FStar/releases/tag/v2026.12.06) reports commit `0d8280a1334fbb451565ec9936b718e430631d51`, OCaml 5.3.0. Its bundled Z3 reports 4.13.3. Run inside Linux as root for installation:
 

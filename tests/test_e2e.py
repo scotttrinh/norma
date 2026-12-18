@@ -12,8 +12,8 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(os.environ.get('FCHECK_CLI', ROOT / 'fcheck')).resolve()
-MODE = os.environ.get('FCHECK_TEST_MODE', 'fake')
+CLI = Path(os.environ.get('FSTCHECK_CLI', ROOT / 'fstcheck')).resolve()
+MODE = os.environ.get('FSTCHECK_TEST_MODE', 'fake')
 REQUESTS = [json.loads(line) for line in (ROOT / 'fixtures/requests').read_text().splitlines()]
 VALID = REQUESTS[0]['args']['code']
 INVALID = REQUESTS[1]['args']['code']
@@ -21,9 +21,9 @@ SYNTAX = REQUESTS[4]['args']['code']
 TYPE_ERROR = 'module Rules\nlet answer : int = true\n'
 
 
-class FcheckE2E(unittest.TestCase):
+class FstcheckE2E(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='fcheck-e2e-')
+        self.temp = tempfile.TemporaryDirectory(prefix='fstcheck-e2e-')
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.target = self.work / 'Rules.fst'
@@ -31,13 +31,13 @@ class FcheckE2E(unittest.TestCase):
         self.env = os.environ.copy()
         self.env['HOME'] = str(self.work)
         self.env['XDG_RUNTIME_DIR'] = str(self.work)
-        self.env['FCHECK_FAKE_LOG'] = str(self.work / 'requests.jsonl')
+        self.env['FSTCHECK_FAKE_LOG'] = str(self.work / 'requests.jsonl')
         if MODE == 'fake':
-            self.env['FCHECK_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
-            self.env['FCHECK_TIMEOUT_MS'] = '3000'
+            self.env['FSTCHECK_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
+            self.env['FSTCHECK_TIMEOUT_MS'] = '3000'
         else:
-            self.env.pop('FCHECK_FSTAR', None)
-            self.env.pop('FCHECK_FAKE_START', None)
+            self.env.pop('FSTCHECK_FSTAR', None)
+            self.env.pop('FSTCHECK_FAKE_START', None)
         self.started = False
         self.addCleanup(self.stop_if_started)
 
@@ -128,7 +128,7 @@ class FcheckE2E(unittest.TestCase):
     @unittest.skipUnless(MODE == 'fake' and Path('/proc/net/unix').exists(), 'Linux scripted peer only')
     def test_socket_is_private(self):
         pid_file = self.work / 'fake.pid'
-        self.env['FCHECK_FAKE_PID_FILE'] = str(pid_file)
+        self.env['FSTCHECK_FAKE_PID_FILE'] = str(pid_file)
         self.start()
         worker_pid = int(pid_file.read_text())
         status = Path('/proc', str(worker_pid), 'status').read_text().splitlines()
@@ -244,14 +244,14 @@ class FcheckE2E(unittest.TestCase):
     def test_startup_failure_is_reported(self):
         for startup in ('eof', 'malformed', 'wrong-version'):
             with self.subTest(startup=startup):
-                self.env['FCHECK_FAKE_START'] = startup
+                self.env['FSTCHECK_FAKE_START'] = startup
                 p = self.run_cli('start', 'Rules.fst', timeout=12)
                 if p.returncode == 0:
                     self.started = True
                 self.assertNotEqual(p.returncode, 0, p.stderr + p.stdout)
                 status = self.run_cli('status', timeout=12)
                 self.assertNotEqual(status.returncode, 0, status.stdout + status.stderr)
-        self.env.pop('FCHECK_FAKE_START')
+        self.env.pop('FSTCHECK_FAKE_START')
         self.start()
         self.check(VALID, 0)
 
@@ -275,9 +275,9 @@ class FcheckE2E(unittest.TestCase):
 
     @unittest.skipUnless(MODE == 'fake', 'requires the scripted IDE peer')
     def test_worker_not_reading_large_request_times_out(self):
-        self.env['FCHECK_FAKE_PRE_READ_HANG'] = '1'
+        self.env['FSTCHECK_FAKE_PRE_READ_HANG'] = '1'
         pid_file = self.work / 'fake.pid'
-        self.env['FCHECK_FAKE_PID_FILE'] = str(pid_file)
+        self.env['FSTCHECK_FAKE_PID_FILE'] = str(pid_file)
         self.start()
         self.target.write_text(VALID + '// ' + 'x' * (2 * 1024 * 1024) + '\n')
         try:

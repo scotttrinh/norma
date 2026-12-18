@@ -16,10 +16,10 @@ RUN apt-get update && apt-get install -y make ocaml-findlib ocaml libyojson-ocam
 COPY --from=compiler /opt/fstar /opt/fstar
 WORKDIR /src
 COPY Makefile Fold.fst clean.ml daemon.ml ./
-RUN make fcheck
+RUN make fstcheck
 
 FROM base AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libgmp10 libzstd1 && rm -rf /var/lib/apt/lists/*
 COPY --from=compiler /opt/fstar /opt/fstar
-COPY --from=build /src/fcheck /usr/local/bin/fcheck
+COPY --from=build /src/fstcheck /usr/local/bin/fstcheck
 WORKDIR /work

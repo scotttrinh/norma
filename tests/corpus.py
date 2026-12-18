@@ -19,7 +19,7 @@ for module in files:
     with tempfile.TemporaryDirectory() as work:
         target = Path(work, name)
         target.write_bytes(original)
-        cli = root / 'fcheck'
+        cli = root / 'fstcheck'
         run(cli, 'start', name).check_returncode()
         try:
             pid = None

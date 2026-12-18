@@ -2,9 +2,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 case "${1:-all}" in
-  fake) FCHECK_TEST_MODE=fake python3 tests/test_e2e.py ;;
-  real) FCHECK_TEST_MODE=real python3 tests/test_e2e.py ;;
-  all) FCHECK_TEST_MODE=fake python3 tests/test_e2e.py
-       FCHECK_TEST_MODE=real python3 tests/test_e2e.py ;;
+  fake) FSTCHECK_TEST_MODE=fake python3 tests/test_e2e.py ;;
+  real) FSTCHECK_TEST_MODE=real python3 tests/test_e2e.py ;;
+  all) FSTCHECK_TEST_MODE=fake python3 tests/test_e2e.py
+       FSTCHECK_TEST_MODE=real python3 tests/test_e2e.py ;;
   *) echo "usage: tests/run [fake|real|all]" >&2; exit 2 ;;
 esac

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fcheck'
+CLI = ROOT / 'fstcheck'
 
 
 class Differential(unittest.TestCase):
@@ -21,11 +21,11 @@ class Differential(unittest.TestCase):
         edits = [('initial', base, 0), ('body', body, 0), ('broken body', broken, 1),
                  ('undo', body, 0), ('signature', signature, 1), ('syntax', syntax, 1),
                  ('undo to initial', base, 0), ('redo broken', broken, 1), ('repair', base, 0)]
-        with tempfile.TemporaryDirectory(prefix='fcheck-differential-') as temp:
+        with tempfile.TemporaryDirectory(prefix='fstcheck-differential-') as temp:
             work = Path(temp)
             env = os.environ.copy()
-            env.pop('FCHECK_FSTAR', None)
-            env.pop('FCHECK_FAKE_START', None)
+            env.pop('FSTCHECK_FSTAR', None)
+            env.pop('FSTCHECK_FAKE_START', None)
             def run(*args):
                 return subprocess.run([str(CLI), *args], cwd=work, env=env,
                                       text=True, capture_output=True, timeout=180)

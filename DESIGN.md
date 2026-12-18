@@ -1,6 +1,6 @@
 # What authorizes a pass?
 
-Run `fcheck start Rules.fst`, then `fcheck check Rules.fst --json` after each save. `fcheck stop` ends the session. The caller never interprets progress events.
+Run `fstcheck start Rules.fst`, then `fstcheck check Rules.fst --json` after each save. `fstcheck stop` ends the session. The caller never interprets progress events.
 
 The fourth query in `fixtures/events` reuses two fragments without a response. The fifth reuses the same fragments before reporting a syntax error. Returning on either fragment would give a false green.
 

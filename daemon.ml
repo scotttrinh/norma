@@ -10,12 +10,12 @@ let hash s = Sha256.(to_hex (string s))
 let max_source = 8 * 1024 * 1024
 let max_line = 16 * 1024 * 1024
 let timeout = lazy (
-  match Sys.getenv_opt "FCHECK_TIMEOUT_MS" with
+  match Sys.getenv_opt "FSTCHECK_TIMEOUT_MS" with
   | None -> 120.0
   | Some s ->
       (match int_of_string_opt s with
        | Some n when n >= 100 && n <= 600000 -> float n /. 1000.
-       | _ -> fail "FCHECK_TIMEOUT_MS must be between 100 and 600000"))
+       | _ -> fail "FSTCHECK_TIMEOUT_MS must be between 100 and 600000"))
 let get_timeout () = Lazy.force timeout
 
 let ensure_dir path =
@@ -25,7 +25,7 @@ let ensure_dir path =
     fail ("unsafe runtime directory: " ^ path)
 
 let runtime () =
-  let root = Printf.sprintf "/tmp/fcheck-%d" (Unix.getuid ()) in
+  let root = Printf.sprintf "/tmp/fstcheck-%d" (Unix.getuid ()) in
   ensure_dir root;
   let project = Unix.realpath (Unix.getcwd ()) in
   let dir = Filename.concat root (hash project) in
@@ -142,7 +142,7 @@ type worker = {
 }
 
 let executable () =
-  let name = Option.value (Sys.getenv_opt "FCHECK_FSTAR") ~default:"fstar.exe" in
+  let name = Option.value (Sys.getenv_opt "FSTCHECK_FSTAR") ~default:"fstar.exe" in
   let candidates = if String.contains name '/' then [name] else
     List.map (fun d -> Filename.concat d name)
       (String.split_on_char ':' (Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin")) in
@@ -357,12 +357,12 @@ let describe_exception = function
   | e -> Printexc.to_string e
 
 let idle_timeout () =
-  match Sys.getenv_opt "FCHECK_IDLE_TIMEOUT_MS" with
+  match Sys.getenv_opt "FSTCHECK_IDLE_TIMEOUT_MS" with
   | None -> 600.
   | Some s ->
       (match int_of_string_opt s with
        | Some n when n >= 100 && n <= 86400000 -> float n /. 1000.
-       | _ -> fail "FCHECK_IDLE_TIMEOUT_MS must be between 100 and 86400000")
+       | _ -> fail "FSTCHECK_IDLE_TIMEOUT_MS must be between 100 and 86400000")
 
 let serve project dir socket lock path ready idle =
   let exe = executable () in
@@ -591,17 +591,17 @@ let doctor_runtime () =
 let doctor_protocol exe =
   let dir = Clean.temp_dir () in
   Fun.protect ~finally:(fun () -> try Clean.remove_tree dir with _ -> ()) (fun () ->
-    let path = Filename.concat dir "FcheckDoctor.fst" in
+    let path = Filename.concat dir "FstcheckDoctor.fst" in
     let oc = open_out path in
-    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module FcheckDoctor\n");
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module FstcheckDoctor\n");
     let worker = spawn_worker exe dir path 0 in
     Fun.protect ~finally:(fun () -> stop_worker worker) (fun () ->
       handshake ~limit:(min (get_timeout ()) 10.) worker;
       "F* IDE protocol v3 supports full-buffer"))
 
 let doctor_solver exe =
-  let source = "module FcheckDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
-  let result = Clean.check ~path:"/tmp/FcheckDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
+  let source = "module FstcheckDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
+  let result = Clean.check ~path:"/tmp/FstcheckDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
       ~executable:exe ~snapshot:(fun _ -> source) in
   match member "verdict" result with
   | `String "verified" -> "F* verified a solver-backed proof"
@@ -620,7 +620,7 @@ let doctor () =
     let ok, message = try true, f () with e -> false, describe_exception e ^ "; " ^ advice in
     name, ok, `Assoc ["ok", `Bool ok; "message", `String message] in
   let checks = [
-    probe "toolchain" "install F* or set FCHECK_FSTAR to the compiler executable" (fun () ->
+    probe "toolchain" "install F* or set FSTCHECK_FSTAR to the compiler executable" (fun () ->
       let exe = require_exe () in
       let version = command_output exe ["--version"] (min (get_timeout ()) 10.) in
       exe ^ ": " ^ version);
@@ -682,12 +682,12 @@ let main () =
         let result = check_caller_path p path result in
         (if !json_output then output else output_readable) result;
         exit_of_result result
-    | _ -> fail "usage: fcheck FILE [--clean] [--json] | start FILE | check FILE --json | status | stop | doctor [--json]"
+    | _ -> fail "usage: fstcheck FILE [--clean] [--json] | start FILE | check FILE --json | status | stop | doctor [--json]"
   in command
 
 let () =
   try exit (main ()) with e ->
     let message = describe_exception e in
-    prerr_endline ("fcheck: " ^ message);
+    prerr_endline ("fstcheck: " ^ message);
     (if !json_output then output else output_readable) (error message);
     exit 2

@@ -1,5 +1,5 @@
 /build/
-/fcheck
+/fstcheck
 /daemon.cmi
 /daemon.cmx
 /daemon.o
@@ -12,3 +12,6 @@
 __pycache__/
 
 /.workspaces/
+
+/.direnv/
+!/.envrc

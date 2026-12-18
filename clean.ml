@@ -15,9 +15,9 @@ let rec remove_tree path =
 let temp_dir () =
   let rec create attempts =
     if attempts = 0 then fail "cannot create temporary directory";
-    let name = Filename.temp_file "fcheck-clean-" ".tmp" in
+    let name = Filename.temp_file "fstcheck-clean-" ".tmp" in
     Unix.unlink name;
-    try Unix.mkdir name 0o700; name with
+    try Unix.mkdir name 0o700; Unix.realpath name with
     | Unix_error (EEXIST, _, _) -> create (attempts - 1)
   in create 10
 

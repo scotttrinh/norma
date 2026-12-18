@@ -10,14 +10,14 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(os.environ.get('FCHECK_CLI', ROOT / 'fcheck')).resolve()
+CLI = Path(os.environ.get('FSTCHECK_CLI', ROOT / 'fstcheck')).resolve()
 VALID = 'module CleanCase\nlet answer : nat = 1\n'
 INVALID = 'module CleanCase\nlet answer : nat = -1\n'
 
 
 class CleanCLI(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='fcheck-clean-')
+        self.temp = tempfile.TemporaryDirectory(prefix='fstcheck-clean-')
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         self.target = self.work / 'CleanCase.fst'
@@ -25,8 +25,8 @@ class CleanCLI(unittest.TestCase):
         self.env = os.environ.copy()
         self.env['HOME'] = str(self.work)
         self.env['XDG_RUNTIME_DIR'] = str(self.work)
-        self.env['FCHECK_TIMEOUT_MS'] = '1000'
-        self.env.pop('FCHECK_FSTAR', None)
+        self.env['FSTCHECK_TIMEOUT_MS'] = '1000'
+        self.env.pop('FSTCHECK_FSTAR', None)
 
     def run_cli(self, *args):
         return subprocess.run([str(CLI), *args], cwd=self.work, env=self.env,
@@ -45,21 +45,21 @@ class CleanCLI(unittest.TestCase):
         self.marker.unlink(missing_ok=True)
         path.write_text('#!/usr/bin/env python3\nimport pathlib\npathlib.Path(' + repr(str(self.marker)) + ').touch()\n' + body)
         path.chmod(0o755)
-        self.env['FCHECK_FSTAR'] = str(path)
+        self.env['FSTCHECK_FSTAR'] = str(path)
 
     def test_clean_without_service_and_missing_compiler(self):
-        self.env['FCHECK_TIMEOUT_MS'] = '30000'
+        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
         p = self.run_cli('CleanCase.fst', '--json', '--clean')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.run_cli('status').returncode, 2)
-        self.env['FCHECK_FSTAR'] = str(self.work / 'missing-compiler')
+        self.env['FSTCHECK_FSTAR'] = str(self.work / 'missing-compiler')
         p = self.run_cli('CleanCase.fst', '--clean', '--json')
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertNotIn(json.loads(p.stdout)['verdict'], ('verified', 'failed'))
         self.assertEqual(self.run_cli('status').returncode, 2)
 
     def test_readable_diagnostic_has_code_location_obligation_and_context(self):
-        self.env['FCHECK_TIMEOUT_MS'] = '30000'
+        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
         self.target.write_text(INVALID)
         p = self.run_cli('CleanCase.fst', '--clean')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
@@ -70,7 +70,10 @@ class CleanCLI(unittest.TestCase):
         self.assertNotIn('"verdict"', p.stdout)
 
     def test_real_compiler_accepts_rejects_and_preserves_locations(self):
-        self.env['FCHECK_TIMEOUT_MS'] = '30000'
+        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
+        temp_link = self.work / 'temp-link'
+        temp_link.symlink_to(self.work, target_is_directory=True)
+        self.env['TMPDIR'] = str(temp_link)
         result = self.clean(0)
         self.assertEqual(result['sha256'], hashlib.sha256(VALID.encode()).hexdigest())
         self.target.write_text(INVALID)
@@ -80,7 +83,7 @@ class CleanCLI(unittest.TestCase):
         self.assertEqual(diag['severity'], 'error')
         self.assertEqual(diag['code'], 19)
         self.assertIn('Subtyping', diag['message'])
-        self.assertIn(str(self.target), json.dumps(diag))
+        self.assertEqual(diag['range']['fname'], str(self.target.resolve()))
 
     def test_compiler_crash_invalid_json_and_contradictory_result_are_inconclusive(self):
         for body in ("import sys\nsys.exit(1)\n",
@@ -93,7 +96,7 @@ class CleanCLI(unittest.TestCase):
 
     def test_missing_solver_is_inconclusive(self):
         self.target.write_text(INVALID)
-        self.env['FCHECK_TIMEOUT_MS'] = '30000'
+        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
         fstar = shutil.which('fstar.exe')
         self.assertIsNotNone(fstar, 'real F* is required for this regression')
         self.stub('import os, sys\n'
@@ -174,13 +177,13 @@ class CleanCLI(unittest.TestCase):
     def test_clean_does_not_touch_warm_worker(self):
         requests = [json.loads(line) for line in (ROOT / 'fixtures/requests').read_text().splitlines()]
         (self.work / 'Rules.fst').write_text(requests[0]['args']['code'])
-        self.env['FCHECK_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
+        self.env['FSTCHECK_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
         self.addCleanup(lambda: self.run_cli('stop'))
         started = self.run_cli('Rules.fst', '--json')
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         pid = json.loads(started.stdout)['worker_pid']
-        self.env.pop('FCHECK_FSTAR')
-        self.env['FCHECK_TIMEOUT_MS'] = '30000'
+        self.env.pop('FSTCHECK_FSTAR')
+        self.env['FSTCHECK_TIMEOUT_MS'] = '30000'
         self.clean(0)
         status = self.run_cli('status')
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)

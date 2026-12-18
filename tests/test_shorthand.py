@@ -11,20 +11,20 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / 'fcheck'
+CLI = ROOT / 'fstcheck'
 VALID = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[0])['args']['code']
 INVALID = json.loads((ROOT / 'fixtures/requests').read_text().splitlines()[1])['args']['code']
 
 
 class Shorthand(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='fcheck-short-')
+        self.temp = tempfile.TemporaryDirectory(prefix='fstcheck-short-')
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
         (self.work / 'Rules.fst').write_text(VALID)
         self.env = os.environ.copy()
-        self.env.update(FCHECK_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'),
-                        FCHECK_TIMEOUT_MS='3000', FCHECK_FAKE_LOG=str(self.work / 'log'))
+        self.env.update(FSTCHECK_FSTAR=str(ROOT / 'tests/fake-bin/fstar.exe'),
+                        FSTCHECK_TIMEOUT_MS='3000', FSTCHECK_FAKE_LOG=str(self.work / 'log'))
         self.addCleanup(lambda: self.run_cli('stop'))
 
     def run_cli(self, *args):
@@ -61,7 +61,7 @@ class Shorthand(unittest.TestCase):
         self.assertNotIn('"verdict"', p.stdout)
 
     def test_absent_service_start_failure_is_inconclusive(self):
-        self.env['FCHECK_FAKE_START'] = 'wrong-version'
+        self.env['FSTCHECK_FAKE_START'] = 'wrong-version'
         p = self.run_cli('Rules.fst', '--json')
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertNotIn(json.loads(p.stdout)['verdict'], ('verified', 'failed'))
@@ -84,7 +84,7 @@ class Shorthand(unittest.TestCase):
         self.assertNotEqual(pid, json.loads(p.stdout)['worker_pid'])
 
     def test_no_restart_after_request_sent_to_unresponsive_service(self):
-        runtime = Path('/tmp') / f'fcheck-{os.getuid()}' / hashlib.sha256(str(self.work.resolve()).encode()).hexdigest()
+        runtime = Path('/tmp') / f'fstcheck-{os.getuid()}' / hashlib.sha256(str(self.work.resolve()).encode()).hexdigest()
         runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = runtime / 'socket'
         server = socket.socket(socket.AF_UNIX)
