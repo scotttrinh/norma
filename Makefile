@@ -39,6 +39,11 @@ test: norma tests/Fold_test.ml
 	python3 tests/test_idle.py
 	python3 tests/test_doctor.py
 
+SAMPLES ?= 5
+.PHONY: extraction-bench
+extraction-bench:
+	@python3 tests/extraction.py --samples $(SAMPLES)
+
 GATE_JOBS ?= 2
 .PHONY: gate
 gate: norma

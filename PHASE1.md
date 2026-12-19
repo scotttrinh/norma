@@ -62,8 +62,10 @@ Norma understands F* development and the code that consumes its artifacts. It do
 
 ### 4. Understand extraction before changing the build
 
-- [ ] Trace Norma's `.fst` → checked module → extracted OCaml → native consumer pipeline. Measure clean builds, no-op rebuilds and F*-only and OCaml-only edits. Record which commands rerun.
-- [ ] Demonstrate an F* signature change that verifies but breaks an OCaml caller. Keep it as a regression for the native build. Keep generated code out of source control.
+- [x] Trace Norma's `.fst` → checked module → extracted OCaml → native consumer pipeline. Measure clean builds, no-op rebuilds and F*-only and OCaml-only edits. Record which commands rerun.
+- [x] Demonstrate an F* signature change that verifies but breaks an OCaml caller. Keep it as a regression for the native build. Keep generated code out of source control.
+
+Run `make extraction-bench` for the [build graph, regression and baseline](docs/extraction.md). OCaml-only edits rerun both F* commands but produce no new query-stat lines with a warm checked cache.
 
 ### 5. Use Dune for native F* development
 

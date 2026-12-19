@@ -31,6 +31,8 @@ jobs:
         run: nix develop --no-update-lock-file -c zizmor --offline .github/workflows
       - name: Verify proofs and run integration tests
         run: nix develop --no-update-lock-file -c make test
+      - name: Check extraction and OCaml caller breakage
+        run: nix develop --no-update-lock-file -c make extraction-bench SAMPLES=1 > extraction.json
       - name: Check the verifier and upstream corpus
         run: |
           nix develop --no-update-lock-file -c python3 tests/dogfood.py
@@ -53,6 +55,8 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: norma-benchmark
-          path: benchmark.jsonl
+          path: |
+            benchmark.jsonl
+            extraction.json
           if-no-files-found: error
           retention-days: 30
