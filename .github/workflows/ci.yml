@@ -29,6 +29,22 @@ jobs:
           determinate: false
       - name: Audit workflows
         run: nix develop --no-update-lock-file -c zizmor --offline .github/workflows
+      - name: Bootstrap and self-check Norma in the development shell
+        run: |
+          root=$(pwd -P)
+          other=$(mktemp -d)
+          cp -R dev "$other/"
+          cd "$other"
+          env -u NORMA_TRUSTED_ROOT nix develop "$root" --no-update-lock-file -c sh -ec '
+            test -z "${NORMA_TRUSTED_ROOT:-}"
+          '
+          "$root/dev/shell" -c sh -ec '
+            test "$(command -v norma)" = "$1/dev/bin/norma"
+            test "$NORMA_TRUSTED_ROOT" = "$1"
+            norma check src/main.ml
+            make self-check
+            python3 tests/dev_shell.py
+          ' sh "$root"
       - name: Verify proofs and run integration tests
         run: nix develop --no-update-lock-file -c make test
       - name: Check extraction and OCaml caller breakage

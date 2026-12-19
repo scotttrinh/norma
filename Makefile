@@ -13,6 +13,15 @@ extract:
 norma:
 	dune build $(DUNE_FLAGS) norma
 
+.PHONY: self-check
+self-check:
+	@set -e; for file in $(wildcard src/*.fst src/check/*.fst); do \
+		./dev/bin/norma check "$$file" --clean; \
+	done
+	@set -e; for file in $(wildcard src/*.ml src/*.mli src/check/*.ml src/check/*.mli); do \
+		./dev/bin/norma check "$$file" --trust-project; \
+	done
+
 test: norma
 	dune runtest
 	NORMA_TEST_MODE=fake python3 tests/test_e2e.py

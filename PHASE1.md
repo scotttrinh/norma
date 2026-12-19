@@ -75,7 +75,7 @@ Run `make extraction-bench` for the [build graph, regression and baseline](docs/
 ### 6. Check a project end to end
 
 - [ ] Make `norma check` without a file verify configured F* targets and typecheck their native consumers. Report the failing stage, source location and actual scope. Distinguish rejection from tool failure. Running project build rules requires trust in the project.
-- [ ] Dogfood on Norma: break a caller with a verified F* edit, locate the OCaml error, repair it, and pass without replaying unchanged proofs. Keep a clean bootstrap path that does not require an existing Norma binary.
+- [x] Dogfood on Norma: break a caller with a verified F* edit, locate the OCaml error, repair it, and pass without replaying unchanged proofs. Keep a clean bootstrap path that does not require an existing Norma binary. `make extraction-bench SAMPLES=1` checks the cross-language repair; `make self-check` checks the checkout's own sources, and `python3 tests/dev_shell.py` exercises bootstrap and failed-build recovery. The repo-specific Make target does not replace general project discovery for `norma check` without a file.
 
 ### 7. Delegate external tasks only when needed
 

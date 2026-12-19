@@ -22,6 +22,21 @@ Add `--json` to either check for structured output; `--clean` and `--json` can a
 
 The first check starts the service only if it is absent. Concurrent cold clients converge on one service; it rejects checks for a different target. After ten minutes without a request, the service exits and reaps its worker; a running request is never expired, and the next check starts a new service. `--clean` runs a fresh non-IDE compiler on a temporary copy of the captured bytes, confirms the original file still matches before reporting a verdict, and neither starts nor changes the warm service. `doctor` independently probes the compiler version, solver, IDE protocol and private runtime without connecting to the service. It reports actionable failures and exits 0 if all checks pass, otherwise 2; add `--json` for structured results. For scripts, `start FILE`, `check FILE --no-start --json`, `status` and `stop` remain available. Run `make test` for the suite or `make demo` for a demonstration.
 
+## Developing Norma with Norma
+
+In a trusted checkout, run `./dev/shell` or review `.envrc` and use `direnv allow`. Both add this checkout's `dev/bin` to PATH and authorize its Dune rules by setting `NORMA_TRUSTED_ROOT` to the physical project root. Plain `nix develop` supplies only the toolchain and does not grant trust. For a single command, use `./dev/shell -c norma check src/main.ml`.
+
+```sh
+./dev/shell
+norma check src/check/Fold.fst --json
+norma check src/check/clean.ml
+make self-check
+```
+
+The launcher builds `./norma` if missing, sending build logs to stderr. It does not rebuild on every check: a broken edit should still be diagnosable with the last working binary. Run `make` after pulling changes or to try a new checker. Stop an existing worker with `norma stop` when changing the daemon. `make clean` removes the last working binary as well as Dune's artifacts.
+
+`make self-check` runs independent F* verification and checks each handwritten OCaml module under `src/` through Norma. It does not replace `make test`, which also builds the executable and runs the tests. For a fresh checkout whose sources don't build yet, use `make` and `dune build @check` directly.
+
 ## Checking OCaml consumers
 
 In a **trusted** Dune project, use the same CLI to check a handwritten `.ml` or `.mli` file:

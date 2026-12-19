@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -P "$(dirname "$0")/../.." && pwd -P)
+if [ ! -x "$root/norma" ]; then
+  make -C "$root" norma >&2 || exit 2
+fi
+exec "$root/norma" "$@"

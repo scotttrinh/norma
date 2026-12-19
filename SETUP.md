@@ -1,9 +1,11 @@
 # Development and CI
 
-Install Nix with flakes enabled. From the project root, enter `nix develop` or use `direnv allow` after reviewing `.envrc` and installing the direnv shell hook. The flake targets Linux x86_64, Linux arm64 and Apple Silicon. Linux is the reference test platform. Keep `flake.lock` in version control. If Nix rejects the Git extension `extensions.relativeworktrees` in a Jujutsu checkout, use `nix develop "path:$PWD"` as `.envrc` does. This form can copy the initialized corpus into the Nix store. Run these commands in the development shell:
+Install Nix with flakes enabled. For [self-hosted development](README.md#developing-norma-with-norma), enter `./dev/shell` from a trusted checkout or use `direnv allow` after reviewing `.envrc` and installing the direnv shell hook. Use `nix develop` for the tools alone. The flake targets Linux x86_64, Linux arm64 and Apple Silicon. Linux is the reference test platform. Keep `flake.lock` in version control. If Nix rejects the Git extension `extensions.relativeworktrees` in a Jujutsu checkout, use `nix develop "path:$PWD"` as `.envrc` does. This form can copy the initialized corpus into the Nix store. Run these commands in the development shell:
 
 ```sh
 git submodule update --init --depth 1 corpus/FStar
+make self-check
+python3 tests/dev_shell.py
 make test
 dune build @check
 make extraction-bench > /tmp/norma-extraction.json
