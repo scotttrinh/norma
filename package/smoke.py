@@ -37,6 +37,11 @@ try:
     fold = (check / 'Fold.fst').read_bytes()
     run('mkdir', 'checker')
     run('tee', 'checker/Norma.fst.config.json', data=(check / 'Norma.fst.config.json').read_bytes())
+    run('tee', 'checker/Fold.fst', data=fold)
+    settings = json.loads(run('norma', 'config', 'checker/Fold.fst', '--json'))
+    if settings.get('proof_policy') != 'report_assumes_error' or settings.get('include_roots') != ['/tmp/checker']:
+        raise RuntimeError(settings)
+    run('norma', 'status', expected=2)
     for snapshot, status in [(fold, 0), (fold + b'\nlet package_probe : n:int{n > 0} = 0\n', 1),
                              (fold + b'\nlet policy_probe : int = admit ()\n', 1), (fold, 0)]:
         run('tee', 'checker/Fold.fst', data=snapshot)

@@ -32,6 +32,18 @@ To match Norma's `make verify` policy, set `"options": ["--report_assumes", "err
 
 ## Project configuration discovery
 
+Inspect the settings a new check would use without starting F* or contacting a running worker:
+
+```sh
+./norma config src/check/Fold.fst
+./norma config src/check/Fold.fst --json
+./norma config Target.fst --include deps --json
+```
+
+`configured_include_dirs` preserves the order and spelling from the editor file. `include_roots` gives the absolute roots Norma would use. For example, the upstream DSL configuration requests three directories. Norma reports them and exits 2 instead of choosing just one. Use `reason` to diagnose rejection and `warning` to see what an explicit override bypassed. `project_root` is the working directory used to identify the service; `project_boundary` limits the search for configuration.
+
+Exit 0 means the settings resolved, **not** that the file verified. `norma doctor` checks the installed toolchain, `norma status` describes the running worker, and `norma check` verifies a snapshot.
+
 `norma check` and `norma start` look for `*.fst.config.json` starting beside the canonical target. The nearest directory containing a matching file wins. The search stops at the nearest Git or Jujutsu root, including that directory. Outside a repository it stops at the working directory, or only checks the target directory if the file is outside the working tree. Two matches in the same directory are an error. `--clean` and `--no-start` use the same discovery rules.
 
 For example, put this in `Demo.fst.config.json` beside `Target.fst` if it imports `lib/Dep.fst`:

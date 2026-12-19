@@ -3,6 +3,7 @@ let usage = {|Norma: opinionated tools for F* development
 Usage: norma COMMAND
 
   check FILE [--include DIR] [--clean | --no-start] [--json]
+  config FILE [--include DIR] [--json]          Inspect resolved configuration
   doctor [--json]                              Check the F* environment
   start FILE [--include DIR]                   Warm a checker worker
   status                                       Inspect the worker
@@ -40,6 +41,27 @@ let check args =
   | ["--help" | "-h"] -> print_endline check_usage; 0
   | _ -> parse None None Check.Auto false args
 
+let config_usage = {|Usage: norma config FILE [--include DIR] [--json]
+
+Inspect the configuration used by check without starting a compiler or service.
+Exit status: 0 resolved, 2 unresolved or invalid arguments.|}
+
+let config args =
+  let rec parse file include_dir json = function
+    | [] -> (match file with
+        | Some path -> Check.run ~json (Inspect (path, include_dir))
+        | None -> invalid config_usage)
+    | "--include" :: dir :: rest when include_dir = None && not (String.starts_with ~prefix:"-" dir) ->
+        parse file (Some dir) json rest
+    | "--json" :: rest when not json -> parse file include_dir true rest
+    | path :: rest when file = None && not (String.starts_with ~prefix:"-" path) ->
+        parse (Some path) include_dir json rest
+    | _ -> invalid config_usage
+  in
+  match args with
+  | ["--help" | "-h"] -> print_endline config_usage; 0
+  | _ -> parse None None false args
+
 let start args =
   let rec parse file include_dir = function
     | [] -> (match file with Some path -> Check.run ~json:true (Start (path, include_dir)) | None -> invalid usage)
@@ -53,6 +75,7 @@ let start args =
 let main = function
   | ["--help" | "-h" | "help"] -> print_endline usage; 0
   | "check" :: args -> check args
+  | "config" :: args -> config args
   | ["doctor"] -> Check.run ~json:false Doctor
   | ["doctor"; "--json"] -> Check.run ~json:true Doctor
   | "start" :: args -> start args

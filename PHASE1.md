@@ -57,7 +57,8 @@ Norma understands F* development and the code that consumes its artifacts. It do
 
 - [x] Discover the nearest editor config and snapshot hierarchical sources and `fstar.include` under one root. Reject ambiguity, unsafe paths and unsupported settings.
 - [x] Start with Norma's `make verify` policy: support exactly `--report_assumes error` in editor config. Compare warm and clean checks with direct F*, expose the effective policy, and prevent reuse across policy changes. Test `admit`, permissive directives and recovery. This flag alone does not rule out every assumption.
-- [ ] Resolve ordered include roots and explain effective settings without launching a verifier. Use F*'s resolution rules and test shadowing, `.fsti` precedence and toolchain identity against real projects. Never execute a compiler selected by an untrusted config.
+- [x] Explain requested and effective settings with `norma config FILE` without launching a verifier. Never execute a compiler selected by an untrusted config.
+- [ ] Resolve ordered include roots for checks. Preserve root order in worker identity and compare against direct F* using `examples/dsls/DSL.fst.config.json`. With F* 2026.12.06, the last of two `--include` roots won for competing `Dep.fst` files. When one root supplied `Dep.fsti` and the other `Dep.fst`, a consumer used the interface in both orders. Test both cases before enabling multi-root reuse. A successful consumer check does not validate the implementation against the interface.
 
 ### 4. Understand extraction before changing the build
 

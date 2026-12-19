@@ -96,6 +96,10 @@ let manifest_paths contents =
         fail ("unsafe fstar.include entry: " ^ path);
       path)
 
+let validate_target_root ~root ~target_dir =
+  if target_dir <> root && String.starts_with ~prefix:(root ^ "/") target_dir then
+    fail "nested target inside include directory is unsupported"
+
 let capture_impl ~root ~target : manifest =
   let root_arg = root in
   let root_stat = Unix.lstat root in
@@ -113,8 +117,7 @@ let capture_impl ~root ~target : manifest =
   if not (same_file root_stat root_before) || root_before.st_kind <> S_DIR then
     changed "project directory changed";
   let inside = target_dir = root in
-  if not inside && String.starts_with ~prefix:(root ^ "/") target_dir then
-    fail "nested target inside include directory is unsupported";
+  validate_target_root ~root ~target_dir;
   let target_dir_before = lstat_changed target_dir in
   if target_dir_before.st_kind <> S_DIR then changed "target directory changed";
   if inside && not (same_file root_before target_dir_before) then changed "project directory changed";

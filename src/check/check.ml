@@ -730,6 +730,7 @@ type command =
   | Status
   | Stop
   | Doctor
+  | Inspect of string * string option
 
 let include_root path =
   let rec trim n =
@@ -764,9 +765,21 @@ let config_root ~target (config : Config.discovered) =
       path
   | _ -> reject "multiple include_dirs are unsupported"
 
-let config_selection ~target ~include_arg =
-  let observed = try Ok (Config.discover_raw ~target ~cwd:(Unix.realpath (Unix.getcwd ())))
+type config_trace = {
+  mutable path : string option;
+  mutable boundary : string option;
+  mutable include_dirs : string list option;
+  mutable issue : (string * string) option;
+}
+
+let config_selection ?trace ~target ~include_arg () =
+  let on_path path = match trace with
+    | Some t -> t.path <- Some path; t.include_dirs <- None
+    | None -> () in
+  let on_boundary boundary = match trace with Some t -> t.boundary <- Some boundary | None -> () in
+  let observed = try Ok (Config.discover_raw ~on_path ~on_boundary ~target ~cwd:(Unix.realpath (Unix.getcwd ())) ())
     with Config.Error message -> Error message in
+  let record kind message = match trace with Some t -> t.issue <- Some (kind, message) | None -> () in
   let strict_requested contents =
     try match Yojson.Safe.from_string contents with
       | `Assoc fields -> List.exists (function
@@ -778,12 +791,18 @@ let config_selection ~target ~include_arg =
     | Ok None -> None
     | Error message -> fail message
     | Ok (Some (path, boundary, contents)) ->
-        (try Some (Config.parse ~path ~boundary contents) with Config.Error message ->
+        (try
+          let config = Config.parse ~path ~boundary contents in
+          (match trace with Some t -> t.include_dirs <- Some config.Config.include_dirs | None -> ());
+          Some config
+        with Config.Error message ->
+          record "invalid" (path ^ ": " ^ message);
           if include_arg = None || strict_requested contents then fail (path ^ ": " ^ message) else None) in
   let supported = match parsed with
     | None -> None
     | Some config ->
-        (try Some (config, config_root ~target config) with Error _ as e ->
+        (try Some (config, config_root ~target config) with Error message as e ->
+          record "unsupported" message;
           if include_arg = None || strict_requested config.Config.contents then raise e else None) in
   let policy = match supported with
     | Some (config, _) when config.Config.options <> [] -> Config.Report_assumes_error
@@ -800,7 +819,7 @@ let config_selection ~target ~include_arg =
 
 let config_result ~target ~include_arg ~before ~config result =
   let unchanged = try
-    let observed, _, _, _ = config_selection ~target ~include_arg in observed = before
+    let observed, _, _, _ = config_selection ~target ~include_arg () in observed = before
     with _ -> false in
   let result = if unchanged then result else stale_result "config discovery changed; retry the request" result in
   match config, result with
@@ -814,6 +833,51 @@ let ensure_policy policy result =
   then error "running service does not support the requested proof policy; run norma stop first"
   else result
 
+let inspect ~json original include_arg =
+  let trace = {path = None; boundary = None; include_dirs = Some []; issue = None} in
+  let target_path = ref None and project_root = ref None in
+  let effective = ref None in
+  let resolution_error = ref None in
+  (try
+     let cwd = Unix.realpath (Unix.getcwd ()) in
+     project_root := Some cwd;
+     if include_arg <> None && (Unix.lstat original).st_kind = S_LNK then fail "project target must not be a symlink";
+     let path = target original in
+     target_path := Some path;
+     let _, _, include_dir, policy = config_selection ~trace ~target:path ~include_arg () in
+     if include_dir <> None && (Unix.lstat original).st_kind = S_LNK then fail "project target must not be a symlink";
+     Option.iter (fun root -> Project.validate_target_root ~root ~target_dir:(Filename.dirname path)) include_dir;
+     let source = match include_arg, trace.path with
+       | Some _, _ -> "override" | None, Some _ -> "discovery" | None, None -> "standalone" in
+     effective := Some (include_dir, policy, source)
+   with e -> resolution_error := Some (describe_exception e));
+  let exe, exe_error = try Some (executable ()), None with e -> None, Some (describe_exception e) in
+  let status, reason, warning = match !resolution_error, exe_error, trace.issue with
+    | Some message, _, Some (kind, _) -> kind, Some message, None
+    | Some message, _, None -> "error", Some message, None
+    | None, Some message, _ -> "error", Some message, None
+    | None, None, Some (_, message) -> "ok", None, Some ("--include bypasses config: " ^ message)
+    | None, None, None -> "ok", None, None in
+  let string = function None -> `Null | Some s -> `String s in
+  let strings = function None -> `Null | Some xs -> `List (List.map (fun s -> `String s) xs) in
+  let include_roots, policy, source = match !effective with
+    | None -> None, None, None
+    | Some (dir, policy, source) -> Some (Option.to_list dir), Some (Config.policy_name policy), Some source in
+  let result = `Assoc [
+    "status", `String status; "reason", string reason; "warning", string warning;
+    "target", string !target_path; "project_root", string !project_root;
+    "project_boundary", string trace.boundary; "config_path", string trace.path;
+    "configured_include_dirs", strings trace.include_dirs; "include_roots", strings include_roots;
+    "executable", string exe; "proof_policy", string policy; "source", string source] in
+  if json then output result else (match result with
+    | `Assoc fields -> List.iter (fun (key, value) ->
+        let value = match value with
+          | `Null -> "(none)" | `String s -> s
+          | _ -> Yojson.Safe.to_string value in
+        Printf.printf "%s: %s\n" key value) fields
+    | _ -> ());
+  if status = "ok" then 0 else 2
+
 let run ~json command =
   let render result =
     match command, json, result with
@@ -823,6 +887,7 @@ let run ~json command =
     | _, false, _ -> output_readable result
   in
   try match command with
+    | Inspect (path, include_arg) -> inspect ~json path include_arg
     | Doctor ->
         let ok, result = doctor () in
         if json then output result
@@ -838,7 +903,7 @@ let run ~json command =
         if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let original = p in
         let p = target p in
-        let before, config, include_dir, policy = config_selection ~target:p ~include_arg in
+        let before, config, include_dir, policy = config_selection ~target:p ~include_arg () in
         if include_dir <> None && (Unix.lstat original).st_kind = S_LNK then fail "project target must not be a symlink";
         let result = try start_service project dir socket lock p include_dir policy
           with e -> error (describe_exception e) in
@@ -855,7 +920,7 @@ let run ~json command =
     | Verify (mode, p, include_arg) ->
         if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let path = target p in
-        let before, config, include_dir, policy = config_selection ~target:path ~include_arg in
+        let before, config, include_dir, policy = config_selection ~target:path ~include_arg () in
         if include_dir <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let result = try match mode with
           | Clean ->

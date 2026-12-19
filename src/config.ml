@@ -135,15 +135,17 @@ let parse ~path ~boundary contents =
     | _ -> fail "include_dirs must be a list of directory strings" in
   {path; contents; boundary; include_dirs; options; fstar_exe}
 
-let discover_raw ~target ~cwd =
+let discover_raw ?(on_path = fun _ -> ()) ?(on_boundary = fun _ -> ()) ~target ~cwd () =
   let target_dir = Filename.dirname target in
   let boundary = boundary target_dir cwd in
+  on_boundary boundary;
   let rec search dir =
     let names = Sys.readdir dir |> Array.to_list |> List.filter (fun name -> Filename.check_suffix name ".fst.config.json") |> List.sort String.compare in
     match names with
     | _ :: _ :: _ -> fail ("ambiguous configs in " ^ dir)
     | [name] ->
         let path = Filename.concat dir name in
+        on_path path;
         (try
            let contents = read path in
            Some (path, boundary, contents)

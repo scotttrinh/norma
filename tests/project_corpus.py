@@ -67,12 +67,36 @@ class ProjectCorpus(unittest.TestCase):
             self.assertEqual(report['verdict'], ('verified', 'failed')[expected])
         return report
 
+    def test_inspect_upstream_ordered_roots_without_applying_a_subset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.work = Path(tmp)
+            project = self.work / 'dsls'
+            shutil.copytree(EXAMPLES / 'dsls', project)
+            target = 'dsls/stlc/STLC.Infer.fst'
+            config = project / 'DSL.fst.config.json'
+            roots = json.loads(config.read_text())['include_dirs']
+            flags = [arg for root in roots for arg in ('--include', str(project / root))]
+            self.command('fstar.exe', *flags, target).check_returncode()
+            result = self.command(CLI, 'config', target, '--json')
+            self.assertEqual(result.returncode, 2, result)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['config_path'], str(config))
+            self.assertEqual(report['configured_include_dirs'], roots)
+            self.assertIsNone(report['include_roots'])
+            self.assertEqual(report['status'], 'unsupported')
+            self.assertIn('include_dirs', report['reason'])
+
     def test_hacl_editor_config_and_sibling_interface(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.work = Path(tmp)
             project = self.work / 'hacl'
             shutil.copytree(EXAMPLES.parent / 'tests/hacl', project)
             target = 'hacl/Lib.LoopCombinators.fst'
+            inspection = self.command(CLI, 'config', target, '--json')
+            inspection.check_returncode()
+            settings = json.loads(inspection.stdout)
+            self.assertEqual(settings['include_roots'], [str(project)])
+            self.assertEqual(settings['source'], 'discovery')
             direct = self.command('fstar.exe', '--include', 'hacl', target)
             direct.check_returncode()
             try:
