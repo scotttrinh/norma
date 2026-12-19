@@ -40,6 +40,9 @@ test: norma
 	python3 tests/test_idle.py
 	python3 tests/test_doctor.py
 	python3 tests/test_native.py
+	python3 tests/test_project_check.py
+	python3 tests/test_project_check_race.py
+	python3 tests/test_project_check_norma.py
 
 SAMPLES ?= 5
 .PHONY: extraction-bench

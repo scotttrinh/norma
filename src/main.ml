@@ -3,13 +3,18 @@ let usage = {|Norma: opinionated tools for F* development
 Usage: norma COMMAND
 
   check FILE [--include DIR]... [--clean | --no-start] [--json] [--trust-project]
+  check [--json] [--trust-project]              Check declared project scope
   config FILE [--include DIR]... [--json]       Inspect resolved configuration
   doctor [--json]                              Check the F* environment
   start FILE [--include DIR]...                Warm a checker worker
   status                                       Inspect the worker
   stop                                         Stop the worker|}
 
-let check_usage = {|Usage: norma check FILE [--include DIR]... [--clean | --no-start] [--json]
+let check_usage = {|Usage: norma check FILE [--include DIR]... [--clean | --no-start] [--json] [--trust-project]
+       norma check [--json] [--trust-project]
+
+Without FILE, check the scope declared in norma-project.json using trusted Dune rules.
+Only --json and --trust-project are supported for project checks.
 
 By default, start a worker if needed and reuse it across checks.
   --include DIR  Override configured dependency directories. Repeat to specify
@@ -19,8 +24,8 @@ Without --include, the nearest *.fst.config.json supplies the include directorie
   --clean        Verify independently with a fresh compiler.
   --no-start     Require a running service.
   --json         Emit structured diagnostics.
-  --trust-project  Allow Dune to execute the selected OCaml project. Alternatively,
-                   set NORMA_TRUSTED_ROOT to its canonical absolute root.
+  --trust-project  Allow Dune to execute the selected project. Alternatively, set
+                   NORMA_TRUSTED_ROOT to its canonical absolute root.
 OCaml .ml/.mli checks do not use a worker and reject F*-specific options.
 
 Exit status: 0 accepted, 1 rejected, 2 inconclusive or invalid arguments.|}
@@ -33,6 +38,7 @@ let check args =
         | Some path when Filename.check_suffix path ".ml" || Filename.check_suffix path ".mli" ->
             Ocaml_check.run ~json ~trust ~compatible:(mode = Check.Auto && include_dir = []) path
         | Some path when not trust -> Check.run ~json (Verify (mode, path, List.rev include_dir))
+        | None when mode = Check.Auto && include_dir = [] -> Project_check.run ~json ~trust
         | _ -> invalid check_usage)
     | "--include" :: dir :: rest when not (String.starts_with ~prefix:"-" dir) ->
         parse file (dir :: include_dir) mode json trust rest

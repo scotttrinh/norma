@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "inputs": ["dune", "dune-project", "src", "tests/dune"],
+  "verification": [
+    {
+      "source": "src/check/Fold.fst",
+      "target": "src/check/Fold.fst.checked",
+      "policy": "report_assumes_error"
+    }
+  ],
+  "native": ["src/main.exe"]
+}

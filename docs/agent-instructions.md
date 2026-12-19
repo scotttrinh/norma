@@ -10,6 +10,31 @@ Look for `config_path` in `norma check File.fst --json`. Norma selects the neare
 
 Before finishing, repeat the check with `--clean` and run the normal project checks. If the verdicts disagree, stop and save the source and diagnostics. Do not count the task as verified.
 
+## Checking a declared project
+
+For a trusted Dune project, run `norma check --json` from the project root (or use `--trust-project` to opt in explicitly). This executes project build rules: authorize it only for a project you trust. `NORMA_TRUSTED_ROOT` can instead authorize its canonical absolute root; `./dev/shell` sets it for this checkout.
+
+A version-1 `norma-project.json` explicitly declares the scope. Its `inputs` array lists every project file or directory that can affect the declared targets; directory entries include their entire trees. Its `verification` array lists each F* `source`, its Dune verification `target`, and `policy`; its `native` array lists Dune targets for native consumers. Paths and targets are relative to the project root. For example:
+
+```json
+{
+  "version": 1,
+  "inputs": ["dune", "dune-project", "src", "tests/dune"],
+  "verification": [
+    {
+      "source": "src/check/Fold.fst",
+      "target": "src/check/Fold.fst.checked",
+      "policy": "report_assumes_error"
+    }
+  ],
+  "native": ["src/main.exe"]
+}
+```
+
+The declaration is a trusted assertion of the intended scope, not a discovery mechanism. Norma does not infer project scope from editor configuration or Dune's `@check` alias, and does not prove that a declared target verifies its named source or enforces its declared policy. In particular, `report_assumes_error` is a claim about the project's Dune rule, not independent enforcement by Norma. The input list is likewise a trusted assertion: Norma cannot infer every dependency of arbitrary Dune actions. Review the rules and declaration together; a successful result covers only the declared targets and inputs, not the entire repository. Symlinked inputs, inputs outside the project root, and build rules that read undeclared project files are unsupported.
+
+Both stages and the input list must be nonempty. This contract supports concrete relative Dune file targets, not aliases; each target must produce a regular file in `_build/default` and must not exist in the source tree. Only `report_assumes_error` is supported. For conclusive source rejections, Dune must report each failing action as a direct F* or OCaml compiler invocation; unknown actions or output are inconclusive. Compiler wrappers must not hide separate failures. Project checking builds the declared verification targets and then the declared native targets. Dune's dependencies perform any required extraction between those stages. It does not implicitly run tests or link targets that are not declared. Exit 0 means the declared stages succeeded; exit 1 means a conclusive source rejection; exit 2 is inconclusive or invalid. If results mix failures and inconclusive outcomes, exit 2 takes precedence: do not count the check as verified. Project mode supports only `--json` and `--trust-project`; file-check options such as `--include`, `--clean`, and `--no-start` are not supported. Projects requiring external inputs are not supported by project checking.
+
 ## Checking native consumers
 
 For a trusted project with Dune installed, run `norma check File.ml --trust-project` or the corresponding `.mli` check after an OCaml edit. Only opt in when authorized to execute the project’s build rules. A module check does not link the executable or check other consumers. After changing an F* signature, check the OCaml callers and run the normal build. Do not use `--clean` for native targets.
