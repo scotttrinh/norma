@@ -6,7 +6,7 @@ Norma is an opinionated toolkit for F* development, named after the constellatio
 
 ## Build and demo
 
-Use Nix with flakes enabled. Run `nix develop` or, with direnv hooked into your shell, review `.envrc` and run `direnv allow` once. The shell supplies F*, its bundled solver, OCaml and the build tools. See [development and CI](SETUP.md) for the full test and benchmark commands, or [Linux images](package/README.md) for a runtime without build tools.
+Use Nix with flakes enabled. Run `nix develop` or, with direnv hooked into your shell, review `.envrc` and run `direnv allow` once. The shell supplies F*, its bundled solver, OCaml and Dune. Make delegates to the [Dune build graph](docs/extraction.md); use `dune build @check` to typecheck native consumers without linking. See [development and CI](SETUP.md) for the full test and benchmark commands, or [Linux images](package/README.md) for a runtime without build tools.
 
 ```sh
 make

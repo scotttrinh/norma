@@ -14,10 +14,10 @@ RUN set -eu; case "$TARGETARCH" in \
 RUN chmod a+r /opt/fstar/lib/fstar/ulib.checked/*.checked
 
 FROM base AS build
-RUN apt-get update && apt-get install -y make ocaml-findlib ocaml libyojson-ocaml-dev libsha-ocaml-dev libzarith-ocaml-dev
+RUN apt-get update && apt-get install -y make ocaml-dune ocaml-findlib ocaml libyojson-ocaml-dev libsha-ocaml-dev libzarith-ocaml-dev
 COPY --from=compiler /opt/fstar /opt/fstar
 WORKDIR /src
-COPY Makefile ./
+COPY Makefile dune dune-project ./
 COPY src/ src/
 RUN make norma
 

@@ -5,6 +5,7 @@ Install Nix with flakes enabled. From the project root, enter `nix develop` or u
 ```sh
 git submodule update --init --depth 1 corpus/FStar
 make test
+dune build @check
 make extraction-bench > /tmp/norma-extraction.json
 python3 tests/dogfood.py
 python3 tests/corpus.py
@@ -22,7 +23,7 @@ Test environment: Debian trixie arm64 under OrbStack, Apple M4 Pro, 14 visible C
 
 ```sh
 apt-get update
-apt-get install -y curl ca-certificates ocaml-findlib ocaml libyojson-ocaml-dev libzarith-ocaml-dev libsha-ocaml-dev make python3
+apt-get install -y curl ca-certificates ocaml-dune ocaml-findlib ocaml libyojson-ocaml-dev libzarith-ocaml-dev libsha-ocaml-dev make python3
 curl -fLSs https://github.com/FStarLang/FStar/releases/download/v2026.12.06/fstar-v2026.12.06-Linux-aarch64.tar.gz -o /tmp/f.tar.gz
 echo '82f1f13333d74cbdf26f42abccf5fd596aa342d2d0234b0bc0a9b9d4e4ac3728  /tmp/f.tar.gz' | sha256sum -c -
 tar xzf /tmp/f.tar.gz -C /opt
@@ -30,6 +31,7 @@ export PATH=/opt/fstar/bin:$PATH
 fstar.exe --version
 "$(fstar.exe --locate_z3 4.13.3)" --version
 ocamlopt -version
+dune --version
 ```
 
 For x86_64 choose the matching Linux asset instead and verify its own checksum. The commands above are for arm64 only.

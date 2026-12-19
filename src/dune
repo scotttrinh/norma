@@ -1,0 +1,12 @@
+(include_subdirs unqualified)
+
+(library
+ (name norma_core)
+ (wrapped false)
+ (modules (:standard \ main))
+ (libraries unix threads yojson sha zarith))
+
+(executable
+ (name main)
+ (modules main)
+ (libraries norma_core))

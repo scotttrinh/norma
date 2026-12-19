@@ -1,0 +1,6 @@
+(dirs src tests fixtures)
+
+(rule
+ (target norma)
+ (mode (promote (until-clean)))
+ (action (copy src/main.exe %{target})))

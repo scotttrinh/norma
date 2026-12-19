@@ -5,3 +5,5 @@ __pycache__/
 /.direnv/
 !/.envrc
 /gate-artifacts/
+
+/_build/

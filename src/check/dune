@@ -1,0 +1,13 @@
+(rule
+ (target Fold.fst.checked)
+ (deps Fold.fst)
+ (action
+  (run %{env:FSTAR=fstar.exe} --report_assumes error --cache_checked_modules
+   --cache_dir . Fold.fst)))
+
+(rule
+ (target Fold.ml)
+ (deps Fold.fst Fold.fst.checked)
+ (action
+  (run %{env:FSTAR=fstar.exe} --cache_dir . --codegen OCaml
+   --custard_entry_module Fold --custard_split --odir . Fold.fst)))

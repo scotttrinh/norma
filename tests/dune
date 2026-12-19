@@ -1,0 +1,5 @@
+(test
+ (name Fold_test)
+ (libraries norma_core yojson)
+ (deps ../fixtures/events ../fixtures/requests)
+ (action (chdir %{workspace_root} (run %{test}))))
