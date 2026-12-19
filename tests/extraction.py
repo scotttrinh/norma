@@ -229,6 +229,25 @@ def run_sample(result, directory, fstar):
         require(label != 'invalid' or 19 in codes, 'smoke invalid: missing F* refinement error')
         smoke.append({'case': label, 'exit_code': completed.returncode, 'verdict': verdict,
                       'diagnostic_codes': codes})
+    consumer = Path('src/check/clean.ml')
+    shutil.copyfile(ROOT / 'src/check/Fold.fst', fold)
+    log.write_text('')
+    rejected = cli('check', str(consumer), '--trust-project', '--json')
+    require(rejected.returncode == 1, f'expected stale OCaml caller rejection: {rejected}')
+    issue = json.loads(rejected.stdout)['diagnostics'][0]
+    location = issue['range']
+    require(Path(location['fname']) == (work / consumer).resolve(), 'wrong caller diagnostic path')
+    line = location['beg'][0]
+    require('Fold.reuse_manifest' in (work / consumer).read_text().splitlines()[line - 1],
+            'wrong extracted function failure location')
+    require('--report_assumes' in log.read_text() and '--codegen' in log.read_text(),
+            'checking an OCaml consumer did not rebuild its changed F* dependency')
+    shutil.copyfile(ROOT / consumer, work / consumer)
+    log.write_text('')
+    accepted = cli('check', str(consumer), '--trust-project', '--json')
+    require(accepted.returncode == 0, f'expected repaired caller acceptance: {accepted}')
+    require(not log.read_text(), 'repairing the OCaml caller reran F*')
+    result['native_check'] = {'caller': str(consumer), 'line': line, 'repair_exit': accepted.returncode}
     result['smoke'] = smoke
     result['help_marker'] = HELP_MARKER
     return result

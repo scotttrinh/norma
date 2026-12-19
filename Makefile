@@ -30,6 +30,7 @@ test: norma
 	python3 tests/test_solver_failure.py
 	python3 tests/test_idle.py
 	python3 tests/test_doctor.py
+	python3 tests/test_native.py
 
 SAMPLES ?= 5
 .PHONY: extraction-bench

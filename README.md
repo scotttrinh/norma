@@ -22,6 +22,21 @@ Add `--json` to either check for structured output; `--clean` and `--json` can a
 
 The first check starts the service only if it is absent. Concurrent cold clients converge on one service; it rejects checks for a different target. After ten minutes without a request, the service exits and reaps its worker; a running request is never expired, and the next check starts a new service. `--clean` runs a fresh non-IDE compiler on a temporary copy of the captured bytes, confirms the original file still matches before reporting a verdict, and neither starts nor changes the warm service. `doctor` independently probes the compiler version, solver, IDE protocol and private runtime without connecting to the service. It reports actionable failures and exits 0 if all checks pass, otherwise 2; add `--json` for structured results. For scripts, `start FILE`, `check FILE --no-start --json`, `status` and `stop` remain available. Run `make test` for the suite or `make demo` for a demonstration.
 
+## Checking OCaml consumers
+
+In a **trusted** Dune project, use the same CLI to check a handwritten `.ml` or `.mli` file:
+
+```sh
+./norma check src/check/clean.ml --trust-project
+./norma check src/check/check.ml --trust-project --json
+```
+
+Dune can execute arbitrary build rules, including during project discovery. Review the project first. `--trust-project` authorizes this invocation only. For a trusted development shell, set `NORMA_TRUSTED_ROOT` to the absolute canonical path of the Dune project, for example `export NORMA_TRUSTED_ROOT="$(pwd -P)"` from its root. Do not set it globally or derive it from an untrusted checkout.
+
+Norma asks Dune which module owns the file and requests its typed implementation (`.cmt`) or interface (`.cmti`). Dune builds the dependencies needed by that target, including F* extraction rules. A successful module check does not imply that downstream callers compile or that the executable links. Use `dune build @check` for broader typechecking and `make` to link. The F* worker is not involved in native checks.
+
+Native JSON identifies the checker as `ocaml` and the scope as `module`. Exit 0 means Dune accepted the target, 1 means a source diagnostic, and 2 means inconclusive, including missing trust, missing tools or an unowned file. The F* options `--include`, `--clean` and `--no-start` do not apply. Norma compares the requested source with the staged copy and rereads it before reporting a verdict. Dune manages the rest of the build graph; this is not an isolated snapshot of every dependency. Use the development shell, not the minimal F* runtime image, for native checks.
+
 ## Checker correctness gate
 
 After `git submodule update --init --depth 1 corpus/FStar`, run `make gate` to compare persistent `norma check` with `--clean` over 1,000 seeded edit sequences. See [reproducing disagreements](docs/gate.md). `make test` runs the shorter regression suite without needing the corpus.

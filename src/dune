@@ -4,7 +4,7 @@
  (name norma_core)
  (wrapped false)
  (modules (:standard \ main))
- (libraries unix threads yojson sha zarith))
+ (libraries unix threads yojson sha zarith csexp str))
 
 (executable
  (name main)

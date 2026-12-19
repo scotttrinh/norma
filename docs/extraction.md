@@ -24,6 +24,8 @@ In the original Make-only build at `ab41a1cc`, every source edit ran both F* com
 3. The unchanged OCaml calls now return `bool -> bool` where `bool` is required. Dune reports the source path `src/check/clean.ml` rather than the old `build/clean.ml` copy. The test checks the diagnostic and call, not a fixed line number.
 4. Pass `true` at all three call sites in `clean.ml` and `check.ml`. Require a rebuilt executable. Run project-mode clean checks on valid and invalid refinements so the repaired snapshot comparison executes. The invalid check must return error 19.
 
+5. Outside the timed scenarios, restore the original F* definition while leaving the modified callers in place. Run the newly built `norma check src/check/clean.ml --trust-project --json` on the temporary copy. Require F* verification and extraction, a diagnostic on the affected source line, then a successful module check after restoring just `clean.ml` without another F* launch. `check.ml` remains intentionally incompatible to distinguish the requested module from a project build.
+
 ## December 2026 Make-only baseline
 
 Linux arm64 under OrbStack on Apple M4 Pro, GNU Make 4.4.1, F* 2026.12.06, OCaml 5.3.0. Each cell of samples is in milliseconds, measured from starting `make norma` through its exit, excluding fixture setup and smoke checks. The temporary compiler wrappers log argv and enable `--query_stats`, so compare future builds using the same instrumentation. Cold means no project artifacts, not an empty OS cache.

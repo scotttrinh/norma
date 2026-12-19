@@ -54,7 +54,7 @@
         in {
           default = pkgs.mkShell {
             packages = [ fstar pkgs.python3 pkgs.gnumake pkgs.dune_3 pkgs.zizmor ]
-              ++ (with pkgs.ocamlPackages; [ ocaml findlib yojson sha zarith ]);
+              ++ (with pkgs.ocamlPackages; [ ocaml findlib csexp yojson sha zarith ]);
           };
         }) releases;
     };

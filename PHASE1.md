@@ -70,7 +70,7 @@ Run `make extraction-bench` for the [build graph, regression and baseline](docs/
 ### 5. Use Dune for native F* development
 
 - [x] Model verification, extraction and compilation as Dune rules. Compare with the baseline before replacing Makefile internals. Preserve proof flags and the existing CI and packaging entry points.
-- [ ] Check OCaml consumers in F* projects via Dune. Prove that an OCaml-only edit does not rerun F* and an extracted interface change rebuilds its consumers. Keep `norma check File.fst` fast and independent of a native rebuild.
+- [x] Check OCaml consumers in F* projects via Dune. Prove that an OCaml-only edit does not rerun F* and an extracted interface change rebuilds its consumers. Keep `norma check File.fst` fast and independent of a native rebuild.
 
 ### 6. Check a project end to end
 

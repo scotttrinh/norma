@@ -2,7 +2,7 @@ let usage = {|Norma: opinionated tools for F* development
 
 Usage: norma COMMAND
 
-  check FILE [--include DIR]... [--clean | --no-start] [--json]
+  check FILE [--include DIR]... [--clean | --no-start] [--json] [--trust-project]
   config FILE [--include DIR]... [--json]       Inspect resolved configuration
   doctor [--json]                              Check the F* environment
   start FILE [--include DIR]...                Warm a checker worker
@@ -19,28 +19,34 @@ Without --include, the nearest *.fst.config.json supplies the include directorie
   --clean        Verify independently with a fresh compiler.
   --no-start     Require a running service.
   --json         Emit structured diagnostics.
+  --trust-project  Allow Dune to execute the selected OCaml project. Alternatively,
+                   set NORMA_TRUSTED_ROOT to its canonical absolute root.
+OCaml .ml/.mli checks do not use a worker and reject F*-specific options.
 
 Exit status: 0 accepted, 1 rejected, 2 inconclusive or invalid arguments.|}
 
 let invalid help = prerr_endline help; 2
 
 let check args =
-  let rec parse file include_dir mode json = function
+  let rec parse file include_dir mode json trust = function
     | [] -> (match file with
-        | Some path -> Check.run ~json (Verify (mode, path, List.rev include_dir))
-        | None -> invalid check_usage)
+        | Some path when Filename.check_suffix path ".ml" || Filename.check_suffix path ".mli" ->
+            Ocaml_check.run ~json ~trust ~compatible:(mode = Check.Auto && include_dir = []) path
+        | Some path when not trust -> Check.run ~json (Verify (mode, path, List.rev include_dir))
+        | _ -> invalid check_usage)
     | "--include" :: dir :: rest when not (String.starts_with ~prefix:"-" dir) ->
-        parse file (dir :: include_dir) mode json rest
-    | "--clean" :: rest when mode = Check.Auto -> parse file include_dir Clean json rest
-    | "--no-start" :: rest when mode = Check.Auto -> parse file include_dir Existing json rest
-    | "--json" :: rest when not json -> parse file include_dir mode true rest
+        parse file (dir :: include_dir) mode json trust rest
+    | "--clean" :: rest when mode = Check.Auto -> parse file include_dir Clean json trust rest
+    | "--no-start" :: rest when mode = Check.Auto -> parse file include_dir Existing json trust rest
+    | "--json" :: rest when not json -> parse file include_dir mode true trust rest
+    | "--trust-project" :: rest when not trust -> parse file include_dir mode json true rest
     | path :: rest when file = None && not (String.starts_with ~prefix:"-" path) ->
-        parse (Some path) include_dir mode json rest
+        parse (Some path) include_dir mode json trust rest
     | _ -> invalid check_usage
   in
   match args with
   | ["--help" | "-h"] -> print_endline check_usage; 0
-  | _ -> parse None [] Check.Auto false args
+  | _ -> parse None [] Check.Auto false false args
 
 let config_usage = {|Usage: norma config FILE [--include DIR]... [--json]
 
