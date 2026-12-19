@@ -56,7 +56,7 @@ Norma understands F* development and the code that consumes its artifacts. It do
 ### 3a. Finish F* discovery and verification policy
 
 - [x] Discover the nearest editor config and snapshot hierarchical sources and `fstar.include` under one root. Reject ambiguity, unsafe paths and unsupported settings.
-- [ ] Start with Norma's `make verify` policy: support exactly `--report_assumes error` in editor config. Compare warm and clean checks with direct F*, expose the effective policy, and prevent reuse across policy changes. Test `admit`, permissive directives and recovery. This flag alone does not rule out every assumption.
+- [x] Start with Norma's `make verify` policy: support exactly `--report_assumes error` in editor config. Compare warm and clean checks with direct F*, expose the effective policy, and prevent reuse across policy changes. Test `admit`, permissive directives and recovery. This flag alone does not rule out every assumption.
 - [ ] Resolve ordered include roots and explain effective settings without launching a verifier. Use F*'s resolution rules and test shadowing, `.fsti` precedence and toolchain identity against real projects. Never execute a compiler selected by an untrusted config.
 
 ### 4. Understand extraction before changing the build
@@ -87,4 +87,4 @@ Done when the paired results and task definitions are reproducible. Faster check
 
 ## Decisions to revisit
 
-No decision blocks the first slice. The first packaging target is a persistent Linux container, tested offline on arm64 and emulated amd64. Editor configuration currently allows no compiler flags. The upstream compiler configuration selects a stage-specific executable and enables `--lax`; do not inherit these automatically. Keep all builds local until publication is explicitly requested.
+No decision blocks the first slice. The first packaging target is a persistent Linux container, tested offline on arm64 and emulated amd64. The only supported editor flag is `--report_assumes error`. The upstream compiler configuration selects a stage-specific executable and enables `--lax`; do not inherit these automatically. Keep all builds local until publication is explicitly requested.

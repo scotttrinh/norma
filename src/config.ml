@@ -3,6 +3,11 @@ open Unix
 exception Error of string
 let fail s = raise (Error s)
 
+type proof_policy = Not_checked | Report_assumes_error
+
+let policy_name = function Not_checked -> "not_checked" | Report_assumes_error -> "report_assumes_error"
+let policy_args = function Not_checked -> [] | Report_assumes_error -> ["--report_assumes"; "error"]
+
 type discovered = { path : string; contents : string; boundary : string;
                     include_dirs : string list; options : Yojson.Safe.t list;
                     fstar_exe : string option }
@@ -130,7 +135,7 @@ let parse ~path ~boundary contents =
     | _ -> fail "include_dirs must be a list of directory strings" in
   {path; contents; boundary; include_dirs; options; fstar_exe}
 
-let discover ~target ~cwd =
+let discover_raw ~target ~cwd =
   let target_dir = Filename.dirname target in
   let boundary = boundary target_dir cwd in
   let rec search dir =
@@ -141,7 +146,7 @@ let discover ~target ~cwd =
         let path = Filename.concat dir name in
         (try
            let contents = read path in
-           Some (parse ~path ~boundary contents)
+           Some (path, boundary, contents)
          with Error message -> fail (path ^ ": " ^ message))
     | [] -> if dir = boundary then None else search (parent dir)
   in search target_dir

@@ -26,7 +26,9 @@ The first check starts the service only if it is absent. Concurrent cold clients
 
 After `git submodule update --init --depth 1 corpus/FStar`, run `make gate` to compare persistent `norma check` with `--clean` over 1,000 seeded edit sequences. See [reproducing disagreements](docs/gate.md). `make test` runs the shorter regression suite without needing the corpus.
 
-`verified` means F* accepted these bytes with the active options. Both modes report `"proof_policy":"not_checked"` in check JSON. In particular, `--clean` does not ban `admit`, `assume val`, or permissive source options such as `--lax`. F*'s `--report_assumes error` catches some escapes but is not an audit of unused assumptions. Run the project's policy checks separately.
+`verified` means F* accepted these bytes with the active options. By default both modes report `"proof_policy":"not_checked"`. `--clean` changes how F* runs, not which assumptions it permits.
+
+To match Norma's `make verify` policy, set `"options": ["--report_assumes", "error"]` as in [Norma's checker config](src/check/Norma.fst.config.json). Run `./norma check src/check/Fold.fst --json` and check for `"proof_policy":"report_assumes_error"`. Both incremental and fresh F* then reject `admit ()` and `#push-options "--lax"` with error 335. F* 2026.12.06 still accepts `assume val x : int` even when followed by `let y = x`. The field identifies a compiler setting, **not** an assumption-free proof. Run the project's policy checks separately.
 
 ## Project configuration discovery
 
@@ -44,11 +46,11 @@ For example, put this in `Demo.fst.config.json` beside `Target.fst` if it import
 
 Run `norma check Target.fst --json` and look for `config_path`. The include path is relative to the configuration file, not the shell. Omit `include_dirs` or use `[]` for sibling sources. One directory is supported. Use a relative path without symlinks or `..`. The target must be at the include root or outside it. The checker snapshots that root, not additional siblings of an outside target.
 
-Norma does not execute a compiler named by the project. `fstar_exe` may be absent or the literal `fstar.exe`; the configured Norma toolchain still applies. `options` must be absent or empty. A string `_comment` is allowed. Use a regular UTF-8 JSON file up to 1 MiB with no duplicate or unknown fields. Unsupported, ambiguous or malformed configuration produces exit 2, not a standalone verification. If a config changes during a check, retry the stale result. Stop the service before switching include roots.
+Norma does not execute a compiler named by the project. `fstar_exe` may be absent or the literal `fstar.exe`; the configured Norma toolchain still applies. `options` must be absent, empty, or exactly `["--report_assumes", "error"]`. A string `_comment` is allowed. Use a regular UTF-8 JSON file up to 1 MiB with no duplicate or unknown fields. During automatic discovery, unsupported, ambiguous or malformed configuration produces exit 2, not a standalone verification. If a config changes during a check, retry the stale result. Stop the service before switching include roots or verification policies.
 
 ## Experimental dependency snapshots
 
-Explicit `--include DIR` bypasses config discovery entirely. Use it only when the specified tree and Norma's compiler defaults are the intended verification settings. It does not reproduce custom build flags:
+Explicit `--include DIR` overrides the dependency root. It does not disable the supported `--report_assumes error` policy. It can bypass unsupported editor settings, but ambiguous or unreadable configs still fail. Only use an override when the selected tree and reported policy match the intended verification settings. It does not reproduce custom build flags:
 
 ```sh
 norma check Target.fst --include deps --json

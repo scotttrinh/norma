@@ -105,6 +105,79 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertEqual(json.loads(p.stdout)['config_path'], str(self.config))
 
+    def test_policy_options_are_exactly_allowlisted(self):
+        self.target.write_text('module Target\nlet x : int = 1\n')
+        for options in (['--report_assumes'], ['--report_assumes', 'warning'],
+                        ['--report_assumes=error'], ['--report_assumes', 'error', '--lax'],
+                        ['error', '--report_assumes'], [1], ['--report_assumes', 'error'] * 2):
+            with self.subTest(options=options):
+                self.config.write_text(json.dumps({'options': options}))
+                p = self.run_cli('check', str(self.target), '--json', '--clean')
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn('options', p.stdout + p.stderr)
+
+    def test_policy_service_mismatch_both_directions(self):
+        self.target.write_text('module Target\nlet x : int = 1\n')
+        default = json.dumps({'include_dirs': ['deps']})
+        strict = json.dumps({'include_dirs': ['deps'], 'options': ['--report_assumes', 'error']})
+        for first, second in ((default, strict), (strict, default)):
+            with self.subTest(first=first):
+                self.run_cli('stop')
+                self.config.write_text(first)
+                p = self.run_cli('start', str(self.target))
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.config.write_text(second)
+                for args in (('start', str(self.target)), ('check', str(self.target), '--json'),
+                             ('check', str(self.target), '--json', '--no-start')):
+                    p = self.run_cli(*args)
+                    self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                    self.assertIn('norma stop', p.stdout + p.stderr)
+
+    def test_include_does_not_hide_a_strict_or_ambiguous_config(self):
+        self.target.write_text('module Target\nlet x : int = 1\n')
+        strict = '{"include_dirs":["missing"],"options":["--report_assumes","error"]}'
+        for text in (strict, '{"options":[],"options":["--report_assumes","error"]}',
+                     '{"unknown":true,"options":["--report_assumes","error"]}',
+                     '{"options":["--report_assumes","error","--lax"]}'):
+            with self.subTest(text=text):
+                self.config.write_text(text)
+                p = self.run_cli('check', str(self.target), '--include', str(self.deps), '--json', '--clean')
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.config.write_text('{"options":["--report_assumes","error"]}')
+        other = self.work / 'other.fst.config.json'
+        other.write_text('{}')
+        p = self.run_cli('check', str(self.target), '--include', str(self.deps), '--json', '--clean')
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn('ambiguous', p.stdout + p.stderr)
+
+    def test_include_rechecks_config_changes_during_clean(self):
+        marker, release = self.work / 'ready', self.work / 'release'
+        compiler = self.work / 'compiler'
+        compiler.write_text('#!/usr/bin/env python3\nimport pathlib, time\n'
+                            f'pathlib.Path({str(marker)!r}).touch()\n'
+                            f'while not pathlib.Path({str(release)!r}).exists(): time.sleep(.01)\n'
+                            "print('Verified module: Target\\nAll verification conditions discharged successfully')\n")
+        compiler.chmod(0o755)
+        self.env['NORMA_FSTAR'] = str(compiler)
+        self.config.write_text('{invalid')
+        proc = subprocess.Popen([str(CLI), 'check', str(self.target), '--include', str(self.deps),
+                                 '--json', '--clean'], cwd=self.work, env=self.env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 10
+            while not marker.exists() and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertTrue(marker.exists())
+            self.config.write_text('{"options":["--report_assumes","error"]}')
+            release.touch()
+            out, err = proc.communicate(timeout=15)
+            self.assertEqual(proc.returncode, 2, out + err)
+            self.assertEqual(json.loads(out)['verdict'], 'stale')
+        finally:
+            release.touch()
+            if proc.poll() is None: proc.kill()
+            proc.communicate()
+
     def test_nearest_boundary_ambiguity_and_symlinks(self):
         sub = self.work / 'sub'
         sub.mkdir()

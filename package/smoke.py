@@ -33,11 +33,17 @@ try:
     run('norma', 'check', 'Rules.fst', '--clean')
     run('norma', 'stop')
     run('test', '!', '-e', f'/proc/{pid}')
-    fold = (Path(__file__).resolve().parents[1] / 'src/check/Fold.fst').read_bytes()
-    for snapshot, status in [(fold, 0), (fold + b'\nlet package_probe : n:int{n > 0} = 0\n', 1), (fold, 0)]:
-        run('tee', 'Fold.fst', data=snapshot)
-        run('norma', 'check', 'Fold.fst', expected=status)
-        run('norma', 'check', 'Fold.fst', '--clean', expected=status)
+    check = Path(__file__).resolve().parents[1] / 'src/check'
+    fold = (check / 'Fold.fst').read_bytes()
+    run('mkdir', 'checker')
+    run('tee', 'checker/Norma.fst.config.json', data=(check / 'Norma.fst.config.json').read_bytes())
+    for snapshot, status in [(fold, 0), (fold + b'\nlet package_probe : n:int{n > 0} = 0\n', 1),
+                             (fold + b'\nlet policy_probe : int = admit ()\n', 1), (fold, 0)]:
+        run('tee', 'checker/Fold.fst', data=snapshot)
+        for mode in [(), ('--clean',)]:
+            result = json.loads(run('norma', 'check', 'checker/Fold.fst', '--json', *mode, expected=status))
+            if result.get('proof_policy') != 'report_assumes_error':
+                raise RuntimeError(result)
     run('norma', 'stop')
     run('mkdir', '-p', 'project/lib')
     run('tee', 'project/Example.fst.config.json', data=b'{"include_dirs":["lib"]}')

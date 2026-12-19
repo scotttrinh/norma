@@ -15,9 +15,12 @@ broken = source.replace(claim, b'observed == s.active.snapshot /\\ s.failed')
 
 with tempfile.TemporaryDirectory() as project:
     target = Path(project, 'Fold.fst')
+    config = root / 'src/check/Norma.fst.config.json'
+    Path(project, config.name).write_bytes(config.read_bytes())
+    admitted = source + b'\nlet policy_probe : int = admit ()\n'
     pid = None
     try:
-        for text, expected in [(source, 0), (broken, 1), (source, 0)]:
+        for text, expected in [(source, 0), (broken, 1), (source, 0), (admitted, 1), (source, 0)]:
             target.write_bytes(text)
             for flags in [[], ['--clean']]:
                 result = subprocess.run([cli, 'check', target.name, '--json', *flags], cwd=project,
@@ -26,6 +29,10 @@ with tempfile.TemporaryDirectory() as project:
                     raise RuntimeError(result)
                 report = json.loads(result.stdout)
                 if report['sha256'] != hashlib.sha256(text).hexdigest():
+                    raise RuntimeError(report)
+                if report['proof_policy'] != 'report_assumes_error':
+                    raise RuntimeError(report)
+                if text == admitted and 335 not in [d['code'] for d in report['diagnostics']]:
                     raise RuntimeError(report)
                 if not flags:
                     pid = pid or report['worker_pid']

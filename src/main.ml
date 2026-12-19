@@ -11,7 +11,8 @@ Usage: norma COMMAND
 let check_usage = {|Usage: norma check FILE [--include DIR] [--clean | --no-start] [--json]
 
 By default, start a worker if needed and reuse it across checks.
-  --include DIR  Snapshot one directory of F* dependencies; bypass config discovery.
+  --include DIR  Override the configured dependency directory. A supported config's
+                 strict proof policy still applies; unsupported editor configs may be bypassed.
 Without --include, the nearest *.fst.config.json supplies the include directory.
   --clean        Verify independently with a fresh compiler.
   --no-start     Require a running service.

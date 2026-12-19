@@ -22,7 +22,7 @@ let temp_dir () =
     | Unix_error (EEXIST, _, _) -> create (attempts - 1)
   in create 10
 
-let run ~executable ~file ~timeout ~project =
+let run ~executable ~file ~timeout ~project ~policy =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
   let pid =
@@ -36,7 +36,8 @@ let run ~executable ~file ~timeout ~project =
        let input = Unix.openfile "/dev/null" [O_RDONLY] 0 in
        Unix.dup2 input Unix.stdin; Unix.dup2 out_w Unix.stdout; Unix.dup2 err_w Unix.stderr;
        List.iter close [input; out_r; out_w; err_r; err_w];
-       Unix.execv executable (if project then [|executable; "--message_format"; "json"; "--include"; Filename.dirname file; file|] else [|executable; "--message_format"; "json"; file|])
+       Unix.execv executable (Array.of_list ([executable; "--message_format"; "json"] @ Config.policy_args policy @
+         (if project then ["--include"; Filename.dirname file] else []) @ [file]))
      with _ -> Unix._exit 127)
   end;
   List.iter close [out_w; err_w];
@@ -151,10 +152,10 @@ let compiler_output ~paths ~status stdout stderr =
     fail "unexpected compiler output";
   !success, List.rev !diagnostics
 
-let check ~path ~source ~timeout ~executable ~snapshot ~include_dir : Yojson.Safe.t =
+let check ~path ~source ~timeout ~executable ~snapshot ~include_dir ~policy : Yojson.Safe.t =
   let started = Unix.gettimeofday () in
   let result verdict message diagnostics =
-    `Assoc (["verdict", `String verdict; "path", `String path;
+    `Assoc (["verdict", `String verdict; "proof_policy", `String (Config.policy_name policy); "path", `String path;
              "sha256", `String Sha256.(to_hex (string source));
              "request_id", `Null; "worker_pid", `Null; "generation", `Null;
              "elapsed_ms", `Float (max 0. ((Unix.gettimeofday () -. started) *. 1000.));
@@ -187,7 +188,7 @@ let check ~path ~source ~timeout ~executable ~snapshot ~include_dir : Yojson.Saf
             file
       in
       if not (unchanged ()) then stale () else
-      let outcome = try Ok (run ~executable ~file ~timeout ~project:(manifest <> None)) with e -> Error e in
+      let outcome = try Ok (run ~executable ~file ~timeout ~project:(manifest <> None) ~policy) with e -> Error e in
       if not (unchanged ()) then stale () else
       let status, stdout, stderr = match outcome with Ok x -> x | Error e -> raise e in
       let aliases name original = [Filename.concat dir name, original; name, original; "./" ^ name, original] in

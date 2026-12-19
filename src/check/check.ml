@@ -150,7 +150,7 @@ let executable () =
   | Some p -> Unix.realpath p
   | None -> fail "F* executable not found"
 
-let spawn_worker exe dir path generation project =
+let spawn_worker exe dir path generation project policy =
   let child_in, parent_in = Unix.pipe ~cloexec:true () in
   let parent_out, child_out = Unix.pipe ~cloexec:true () in
   let parent_err, child_err = Unix.pipe ~cloexec:true () in
@@ -160,7 +160,8 @@ let spawn_worker exe dir path generation project =
            ignore (Unix.setsid ()); Unix.chdir dir;
            Unix.dup2 child_in Unix.stdin; Unix.dup2 child_out Unix.stdout; Unix.dup2 child_err Unix.stderr;
            List.iter protect_close [child_in; parent_in; parent_out; child_out; parent_err; child_err];
-           Unix.execv exe (if project then [|exe; "--ide"; "--include"; dir; path|] else [|exe; "--ide"; path|])
+           Unix.execv exe (Array.of_list ([exe; "--ide"] @ Config.policy_args policy @
+             (if project then ["--include"; dir] else []) @ [path]))
          with _ -> exit 127)
     | pid -> pid
   in
@@ -375,7 +376,7 @@ let stale_result message result =
               List.filter (fun (key, _) -> not (List.mem key ["verdict"; "message"; "retryable"])) fields)
   | _ -> fail "invalid check result"
 
-let serve project dir socket lock path include_dir ready idle =
+let serve project dir socket lock path include_dir policy ready idle =
   let exe = executable () in
   let lockfd = lock_file lock in
   (try Unix.lockf lockfd F_TLOCK 0 with
@@ -401,7 +402,7 @@ let serve project dir socket lock path include_dir ready idle =
              staged := Some (stage, contents);
              stage, file
            with e -> remove_stage stage; raise e) in
-    let w = try spawn_worker exe workdir worker_path !generation (manifest <> None)
+    let w = try spawn_worker exe workdir worker_path !generation (manifest <> None) policy
       with e -> dispose (); raise e in
     (try handshake w with e -> stop_worker w; dispose (); raise e);
     worker := Some w; w
@@ -437,7 +438,7 @@ let serve project dir socket lock path include_dir ready idle =
       ignore (start_worker source manifest)
     end;
     send ready (`Assoc ["verdict", `String "ready"; "path", `String path;
-                        "include", json_include include_dir]) (now () +. 5.);
+                        "include", json_include include_dir; "proof_policy", `String (Config.policy_name policy)]) (now () +. 5.);
     protect_close ready;
     let running = ref true in
     while !running do
@@ -453,11 +454,13 @@ let serve project dir socket lock path include_dir ready idle =
           let result = match cmd with
             | "status" ->
                 `Assoc ["verdict", `String "ready"; "path", `String path; "project", `String project;
-                        "include", json_include include_dir;
+                        "include", json_include include_dir; "proof_policy", `String (Config.policy_name policy);
                         "worker_pid", (match !worker with Some w -> `Int w.pid | None -> `Null);
                         "generation", `Int !generation]
-            | "check" | "verify-project-v1" ->
-                if (cmd = "check") <> (include_dir = None) then fail "checker mode does not match running session; run norma stop first";
+            | "check" | "verify-project-v1" | "check-policy-v1" | "verify-project-policy-v1" ->
+                let strict = cmd = "check-policy-v1" || cmd = "verify-project-policy-v1" in
+                if strict <> (policy = Config.Report_assumes_error) then fail "proof policy does not match running session; run norma stop first";
+                if (cmd = "check" || cmd = "check-policy-v1") <> (include_dir = None) then fail "checker mode does not match running session; run norma stop first";
                 if str (member "path" j) <> path then fail "target does not match running session; run norma stop first";
                 if member "include" j <> json_include include_dir then fail "include does not match running session; run norma stop first";
                 incr request_id;
@@ -477,7 +480,7 @@ let serve project dir socket lock path include_dir ready idle =
                    let result =
                      if target_interface manifest then begin
                        dispose ();
-                       Clean.check ~path ~source:contents ~timeout:(get_timeout ()) ~executable:exe ~snapshot ~include_dir
+                       Clean.check ~path ~source:contents ~timeout:(get_timeout ()) ~executable:exe ~snapshot ~include_dir ~policy
                      end else begin
                        let w = match !worker with Some w -> w | None -> start_worker contents manifest in
                        selected := Some w;
@@ -490,6 +493,7 @@ let serve project dir socket lock path include_dir ready idle =
                                | Some (name, _) -> Filename.concat root name | None -> filename)
                          | _ -> filename in
                        let result, discard = perform_check w path id started contents remap in
+                       let result = match result with `Assoc fields -> `Assoc (("proof_policy", `String (Config.policy_name policy)) :: fields) | _ -> result in
                        if discard then dispose ();
                        result
                      end in
@@ -527,7 +531,7 @@ let serve project dir socket lock path include_dir ready idle =
       end
     done)
 
-let start_service project dir socket lock path include_dir =
+let start_service project dir socket lock path include_dir policy =
   let limit = get_timeout () in
   let idle = idle_timeout () in
   let deadline = now () +. limit in
@@ -540,7 +544,7 @@ let start_service project dir socket lock path include_dir =
         let null = Unix.openfile "/dev/null" [O_RDWR] 0 in
         Unix.dup2 null Unix.stdin; Unix.dup2 null Unix.stdout; Unix.dup2 null Unix.stderr;
         if null <> Unix.stdin && null <> Unix.stdout && null <> Unix.stderr then protect_close null;
-        (try serve project dir socket lock path include_dir writefd idle with e ->
+        (try serve project dir socket lock path include_dir policy writefd idle with e ->
            let result = match e with
              | Startup_contended -> `Assoc ["verdict", `String "error"; "message", `String "service startup lock is held";
                                            "startup_lock_contended", `Bool true]
@@ -566,7 +570,9 @@ let start_service project dir socket lock path include_dir =
       try
         let status = rpc_until socket (`Assoc ["command", `String "status"]) deadline in
         if member "verdict" status = `String "ready" && member "path" status = `String path &&
-           member "include" status = json_include include_dir then status
+           member "include" status = json_include include_dir &&
+           (member "proof_policy" status = `String (Config.policy_name policy) ||
+            (policy = Config.Not_checked && member "proof_policy" status = `Null)) then status
         else error "running service configuration does not match; run norma stop first"
       with _ ->
         let fd = lock_file lock in
@@ -576,11 +582,15 @@ let start_service project dir socket lock path include_dir =
         else if now () < deadline then attempt () else result
   in attempt ()
 
-let auto_check project dir socket lock path include_dir =
+let check_command policy include_dir = match policy, include_dir with
+  | Config.Not_checked, None -> "check" | Config.Not_checked, Some _ -> "verify-project-v1"
+  | Config.Report_assumes_error, None -> "check-policy-v1" | Config.Report_assumes_error, Some _ -> "verify-project-policy-v1"
+
+let auto_check project dir socket lock path include_dir policy =
   let connection =
     try Ok (connect socket) with
     | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
-        let result = start_service project dir socket lock path include_dir in
+        let result = start_service project dir socket lock path include_dir policy in
         if member "verdict" result <> `String "ready" then Error result
         else Ok (connect socket)
   in
@@ -588,7 +598,7 @@ let auto_check project dir socket lock path include_dir =
   | Error result -> result
   | Ok fd -> Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
       let deadline = now () +. get_timeout () +. 10. in
-      let cmd = if include_dir = None then "check" else "verify-project-v1" in
+      let cmd = check_command policy include_dir in
       send fd (`Assoc ["command", `String cmd; "path", `String path; "include", json_include include_dir]) deadline;
       parse (read_line (reader fd) deadline))
 
@@ -674,7 +684,7 @@ let doctor_protocol exe =
     let path = Filename.concat dir "NormaDoctor.fst" in
     let oc = open_out path in
     Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc "module NormaDoctor\n");
-    let worker = spawn_worker exe dir path 0 false in
+    let worker = spawn_worker exe dir path 0 false Config.Not_checked in
     Fun.protect ~finally:(fun () -> stop_worker worker) (fun () ->
       handshake ~limit:(min (get_timeout ()) 10.) worker;
       "F* IDE protocol v3 supports full-buffer"))
@@ -682,7 +692,7 @@ let doctor_protocol exe =
 let doctor_solver exe =
   let source = "module NormaDoctor\nlet solver (n:nat) : Lemma (n + 1 > n) = ()\n" in
   let result = Clean.check ~path:"/tmp/NormaDoctor.fst" ~source ~timeout:(min (get_timeout ()) 10.)
-      ~executable:exe ~snapshot:(fun _ -> source) ~include_dir:None in
+      ~executable:exe ~snapshot:(fun _ -> source) ~include_dir:None ~policy:Config.Not_checked in
   match member "verdict" result with
   | `String "verified" -> "F* verified a solver-backed proof"
   | _ ->
@@ -736,7 +746,7 @@ let include_root path =
 let config_root ~target (config : Config.discovered) =
   let reject message = fail (config.path ^ ": " ^ message) in
   (match config.fstar_exe with None | Some "fstar.exe" -> () | _ -> reject "unsupported fstar_exe; only fstar.exe is allowed");
-  if config.options <> [] then reject "unsupported config options";
+  if config.options <> [] && config.options <> [`String "--report_assumes"; `String "error"] then reject "unsupported config options";
   match config.include_dirs with
   | [] -> Filename.dirname target
   | [entry] ->
@@ -755,27 +765,60 @@ let config_root ~target (config : Config.discovered) =
   | _ -> reject "multiple include_dirs are unsupported"
 
 let config_selection ~target ~include_arg =
-  match include_arg with
-  | Some dir -> None, Some (include_root dir)
-  | None ->
-      let config = Config.discover ~target ~cwd:(Unix.realpath (Unix.getcwd ())) in
-      config, Option.map (config_root ~target) config
+  let observed = try Ok (Config.discover_raw ~target ~cwd:(Unix.realpath (Unix.getcwd ())))
+    with Config.Error message -> Error message in
+  let strict_requested contents =
+    try match Yojson.Safe.from_string contents with
+      | `Assoc fields -> List.exists (function
+          | "options", `List xs -> List.mem (`String "--report_assumes") xs
+          | _ -> false) fields
+      | _ -> false
+    with _ -> false in
+  let parsed = match observed with
+    | Ok None -> None
+    | Error message -> fail message
+    | Ok (Some (path, boundary, contents)) ->
+        (try Some (Config.parse ~path ~boundary contents) with Config.Error message ->
+          if include_arg = None || strict_requested contents then fail (path ^ ": " ^ message) else None) in
+  let supported = match parsed with
+    | None -> None
+    | Some config ->
+        (try Some (config, config_root ~target config) with Error _ as e ->
+          if include_arg = None || strict_requested config.Config.contents then raise e else None) in
+  let policy = match supported with
+    | Some (config, _) when config.Config.options <> [] -> Config.Report_assumes_error
+    | _ -> Config.Not_checked in
+  let include_dir = match include_arg, supported with
+    | Some dir, _ -> Some (include_root dir)
+    | None, Some (_, root) -> Some root
+    | None, None -> None in
+  let config = match include_arg, supported with
+    | None, Some (config, _) -> Some config
+    | Some _, Some (config, _) when policy = Config.Report_assumes_error -> Some config
+    | _ -> None in
+  observed, config, include_dir, policy
 
-let config_result ~target ~include_arg ~before result =
-  match include_arg with
-  | Some _ -> result
-  | None ->
-      let unchanged = try fst (config_selection ~target ~include_arg) = before with _ -> false in
-      let result = if unchanged then result else stale_result "config discovery changed; retry the request" result in
-      match before, result with
-      | Some config, `Assoc fields -> `Assoc (("config_path", `String config.Config.path) :: fields)
-      | _ -> result
+let config_result ~target ~include_arg ~before ~config result =
+  let unchanged = try
+    let observed, _, _, _ = config_selection ~target ~include_arg in observed = before
+    with _ -> false in
+  let result = if unchanged then result else stale_result "config discovery changed; retry the request" result in
+  match config, result with
+  | Some config, `Assoc fields -> `Assoc (("config_path", `String config.Config.path) :: fields)
+  | _ -> result
+
+let ensure_policy policy result =
+  if policy = Config.Report_assumes_error && member "proof_policy" result <> `String (Config.policy_name policy) &&
+     (member "verdict" result = `String "verified" || member "verdict" result = `String "failed" ||
+      member "verdict" result = `String "ready" || member "message" result = `String "unknown command")
+  then error "running service does not support the requested proof policy; run norma stop first"
+  else result
 
 let run ~json command =
   let render result =
     match command, json, result with
     | Verify _, true, `Assoc fields ->
-        output (`Assoc (("proof_policy", `String "not_checked") :: fields))
+        output (`Assoc (if List.mem_assoc "proof_policy" fields then fields else ("proof_policy", `String "not_checked") :: fields))
     | _, true, _ -> output result
     | _, false, _ -> output_readable result
   in
@@ -795,12 +838,12 @@ let run ~json command =
         if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let original = p in
         let p = target p in
-        let config, include_dir = config_selection ~target:p ~include_arg in
+        let before, config, include_dir, policy = config_selection ~target:p ~include_arg in
         if include_dir <> None && (Unix.lstat original).st_kind = S_LNK then fail "project target must not be a symlink";
-        let result = try start_service project dir socket lock p include_dir
+        let result = try start_service project dir socket lock p include_dir policy
           with e -> error (describe_exception e) in
         let result = check_caller_path original p result in
-        let result = config_result ~target:p ~include_arg ~before:config result in
+        let result = config_result ~target:p ~include_arg ~before ~config (ensure_policy policy result) in
         output result;
         if member "verdict" result = `String "ready" then 0 else 2
     | (Status | Stop) as action ->
@@ -812,19 +855,19 @@ let run ~json command =
     | Verify (mode, p, include_arg) ->
         if include_arg <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let path = target p in
-        let config, include_dir = config_selection ~target:path ~include_arg in
+        let before, config, include_dir, policy = config_selection ~target:path ~include_arg in
         if include_dir <> None && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
         let result = try match mode with
           | Clean ->
               let source = snapshot path in
-              Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot ~include_dir
+              Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot ~include_dir ~policy
           | Existing ->
               let _, _, socket, _ = runtime () in
-              let cmd = if include_dir = None then "check" else "verify-project-v1" in
+              let cmd = check_command policy include_dir in
               rpc socket (`Assoc ["command", `String cmd; "path", `String path; "include", json_include include_dir])
           | Auto ->
               let project, dir, socket, lock = runtime () in
-              auto_check project dir socket lock path include_dir
+              auto_check project dir socket lock path include_dir policy
           with e -> error (describe_exception e) in
         let result = check_caller_path p path result in
         let result = if include_dir <> None && (try (Unix.lstat p).st_kind = S_LNK with _ -> true) then
@@ -834,7 +877,7 @@ let run ~json command =
           | Some original, Some canonical when (try include_root original <> canonical with _ -> true) ->
               stale_result "include path changed during verification" result
           | _ -> result in
-        let result = config_result ~target:path ~include_arg ~before:config result in
+        let result = config_result ~target:path ~include_arg ~before ~config (ensure_policy policy result) in
         render result;
         exit_of_result result
   with e ->
