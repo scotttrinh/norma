@@ -49,7 +49,36 @@ The upstream `tests/incl/hierarchical.pos` and `.neg` cases check path-derived m
 
 Done when the representative project works without weakening its build policy. Keep one worker until memory measurements justify a bounded pool. No LSP, watcher, custom solver cache or speculative invalidation.
 
-## 4. Agent evaluation
+## Priorities for the rest of Phase 1
+
+Norma understands F* development and the code that consumes its artifacts. It does not need a generic language plugin system, a Python checker or a replacement for the project's build graph. Reuse discovery, process execution and diagnostics where needed. Let each toolchain own its semantics.
+
+### 3a. Finish F* discovery and verification policy
+
+- [x] Discover the nearest editor config and snapshot hierarchical sources and `fstar.include` under one root. Reject ambiguity, unsafe paths and unsupported settings.
+- [ ] Start with Norma's `make verify` policy: support exactly `--report_assumes error` in editor config. Compare warm and clean checks with direct F*, expose the effective policy, and prevent reuse across policy changes. Test `admit`, permissive directives and recovery. This flag alone does not rule out every assumption.
+- [ ] Resolve ordered include roots and explain effective settings without launching a verifier. Use F*'s resolution rules and test shadowing, `.fsti` precedence and toolchain identity against real projects. Never execute a compiler selected by an untrusted config.
+
+### 4. Understand extraction before changing the build
+
+- [ ] Trace Norma's `.fst` → checked module → extracted OCaml → native consumer pipeline. Measure clean builds, no-op rebuilds and F*-only and OCaml-only edits. Record which commands rerun.
+- [ ] Demonstrate an F* signature change that verifies but breaks an OCaml caller. Keep it as a regression for the native build. Keep generated code out of source control.
+
+### 5. Use Dune for native F* development
+
+- [ ] Model verification, extraction and compilation as Dune rules. Compare with the baseline before replacing Makefile internals. Preserve proof flags and the existing CI and packaging entry points.
+- [ ] Check OCaml consumers in F* projects via Dune. Prove that an OCaml-only edit does not rerun F* and an extracted interface change rebuilds its consumers. Keep `norma check File.fst` fast and independent of a native rebuild.
+
+### 6. Check a project end to end
+
+- [ ] Make `norma check` without a file verify configured F* targets and typecheck their native consumers. Report the failing stage, source location and actual scope. Distinguish rejection from tool failure. Running project build rules requires trust in the project.
+- [ ] Dogfood on Norma: break a caller with a verified F* edit, locate the OCaml error, repair it, and pass without replaying unchanged proofs. Keep a clean bootstrap path that does not require an existing Norma binary.
+
+### 7. Delegate external tasks only when needed
+
+- [ ] When a real project requires it, invoke an explicitly configured task by argv with bounded execution and clear status. Leave Python tests, Nix checks and other external tools to their native runners. Do not infer language support or execute discovered tasks automatically.
+
+## 8. Agent evaluation
 
 - [ ] Pair fresh-only and persistent runs with the same model, repository, prompts and budget. Cover implementing refinements, repairing proofs, introducing lemmas, refactoring, strengthening contracts and implementing interfaces.
 - [ ] Report completion rate, wall time, verification wait, attempts, tokens, invalid intermediate states and proof escapes. Require independent clean project verification and contract review for every counted success.
