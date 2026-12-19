@@ -40,7 +40,7 @@ Inspect the settings a new check would use without starting F* or contacting a r
 ./norma config Target.fst --include deps --json
 ```
 
-`configured_include_dirs` preserves the order and spelling from the editor file. `include_roots` gives the absolute roots Norma would use. For example, the upstream DSL configuration requests three directories. Norma reports them and exits 2 instead of choosing just one. Use `reason` to diagnose rejection and `warning` to see what an explicit override bypassed. `project_root` is the working directory used to identify the service; `project_boundary` limits the search for configuration.
+`configured_include_dirs` preserves the order and spelling from the editor file. `include_roots` gives the absolute roots Norma would use. For example, run `./norma config corpus/FStar/examples/dsls/stlc/STLC.Infer.fst` after initializing the corpus. The upstream DSL configuration lists three roots. Norma preserves their order. Use `reason` to diagnose rejection and `warning` to see what an explicit override bypassed. `project_root` is the working directory used to identify the service; `project_boundary` limits the search for configuration.
 
 Exit 0 means the settings resolved, **not** that the file verified. `norma doctor` checks the installed toolchain, `norma status` describes the running worker, and `norma check` verifies a snapshot.
 
@@ -56,27 +56,27 @@ For example, put this in `Demo.fst.config.json` beside `Target.fst` if it import
 }
 ```
 
-Run `norma check Target.fst --json` and look for `config_path`. The include path is relative to the configuration file, not the shell. Omit `include_dirs` or use `[]` for sibling sources. One directory is supported. Use a relative path without symlinks or `..`. The target must be at the include root or outside it. The checker snapshots that root, not additional siblings of an outside target.
+Run `norma check Target.fst --json` and look for `config_path`. Include paths are relative to the configuration file, not the shell. Omit `include_dirs` or use `[]` for sibling sources. Otherwise, use distinct, non-overlapping relative directories without symlinks or `..`. The target must be directly in a root or outside all roots. Norma does not implicitly include siblings of an outside target.
 
 Norma does not execute a compiler named by the project. `fstar_exe` may be absent or the literal `fstar.exe`; the configured Norma toolchain still applies. `options` must be absent, empty, or exactly `["--report_assumes", "error"]`. A string `_comment` is allowed. Use a regular UTF-8 JSON file up to 1 MiB with no duplicate or unknown fields. During automatic discovery, unsupported, ambiguous or malformed configuration produces exit 2, not a standalone verification. If a config changes during a check, retry the stale result. Stop the service before switching include roots or verification policies.
 
 ## Experimental dependency snapshots
 
-Explicit `--include DIR` overrides the dependency root. It does not disable the supported `--report_assumes error` policy. It can bypass unsupported editor settings, but ambiguous or unreadable configs still fail. Only use an override when the selected tree and reported policy match the intended verification settings. It does not reproduce custom build flags:
+Repeat `--include DIR` to override the entire configured list, in command-line order. It does not disable the supported `--report_assumes error` policy. It can bypass unsupported editor settings, but ambiguous or unreadable configs still fail. Only use an override when the selected tree and reported policy match the intended verification settings. It does not reproduce custom build flags:
 
 ```sh
-norma check Target.fst --include deps --json
-norma check Target.fst --include deps --clean
+norma check Target.fst --include base --include local --json
+norma check Target.fst --include base --include local --clean
 # Alternatively, start explicitly and require the service:
-norma start Target.fst --include deps
-norma check Target.fst --include deps --no-start --json
+norma start Target.fst --include base --include local
+norma check Target.fst --include base --include local --no-start --json
 ```
 
-Norma snapshots the include tree's regular `.fst`, `.fsti`, and `fstar.include` files, excluding the target itself, and runs F* against private copies rather than live project files. It preserves the directory layout and passes the staged root to F* with `--include`. Without a `fstar.include`, F* can resolve hierarchical modules such as `A.B.C` from `A/B/C.fst`. A `fstar.include` makes its directory flat and lists relative subdirectories to expand, following F*'s rules; nested manifests are supported. Checked artifacts are never copied. The `.git` and `.jj` directories are excluded.
+Norma snapshots each tree's regular `.fst`, `.fsti`, and `fstar.include` files, excluding the target itself, and runs F* against private copies rather than live project files. It keeps roots separate and passes each staged directory to F* with `--include`. With the pinned compiler, `local/Dep.fst` shadows `base/Dep.fst` in the example above. If one directory contains `Dep.fsti` and the other contains `Dep.fst`, a consumer uses the interface in either order. Stop the service before changing root order. `norma status` and `norma start` expose `include_roots` as an ordered array. The older `include` field is null for standalone checks, a string for one root and an array for multiple roots. Without a `fstar.include`, F* can resolve hierarchical modules such as `A.B.C` from `A/B/C.fst`. A `fstar.include` makes its directory flat and lists relative subdirectories to expand, following F*'s rules; nested manifests are supported. Checked artifacts are never copied. The `.git` and `.jj` directories are excluded.
 
-A dependency or manifest change, addition or removal replaces the worker; editing only the target can reuse it. When any staged interface could match the target, checks conservatively use an independent fresh compiler instead; check JSON has `"worker_pid": null` in this case. A matching target `.fsti` beside a target outside the include directory is unsupported and rejected. Targets must be directly in the include root or outside it, not nested within it. The same snapshot rules apply to clean checks, which leave the warm service untouched. A service started with one configuration cannot be reused for standalone checks or a different include directory, or vice versa. If the target or dependency snapshot changes during a check, the result is inconclusive and retryable.
+A dependency or manifest change, addition or removal replaces the worker; editing only the target can reuse it. When any staged interface could match the target, checks conservatively use an independent fresh compiler instead; check JSON has `"worker_pid": null` in this case. A matching `.fsti` beside a target outside all roots is unsupported and rejected. The same snapshot rules apply to clean checks, which leave the warm service untouched. A service started with one configuration cannot be reused for standalone checks or a different ordered set of include roots, or vice versa. If the target or dependency snapshot changes during a check, the result is inconclusive and retryable.
 
-This is **not project-wide verification**. It supports one include root, not multiple include paths, custom build flags or a dependency graph. Manifest entries must be existing, relative descendant directories without `.` or `..`; absolute paths, symlinks, duplicate include roots and ambiguous modules are rejected. The entire tree is inspected, including unlisted directories; unrelated unsafe entries can therefore cause rejection. Traversal is limited to 32 levels and 8,192 entries, and snapshots to 1,024 source files, 8 MiB per file and 64 MiB total, including the target and manifests. It does not validate checked artifacts or track libraries outside that snapshot. F* may use an interface when checking a target without checking the corresponding implementation as part of that target check; run the normal project build to verify implementations and project policy.
+This is **not project-wide verification**. It does not reproduce arbitrary build flags or track a minimal dependency graph. Manifest entries must be existing, relative descendant directories without `.` or `..`; absolute paths, symlinks, duplicate or overlapping roots and ambiguous module aliases within a root are rejected. The entire tree is inspected, including unlisted directories; unrelated unsafe entries can therefore cause rejection. Use at most 128 roots. Traversal is limited to 32 levels and 8,192 entries across the roots, and snapshots to 1,024 source files, 8 MiB per file and 64 MiB total, including the target and manifests. It does not validate checked artifacts or track libraries outside that snapshot. F* may use an interface when checking a target without checking the corresponding implementation as part of that target check; run the normal project build to verify implementations and project policy.
 
 ## Scope and safety
 

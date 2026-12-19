@@ -28,6 +28,7 @@ test: norma tests/Fold_test.ml
 	python3 tests/test_check.py
 	python3 tests/test_clean.py
 	python3 tests/test_project.py
+	python3 tests/test_multi_root.py
 	python3 tests/test_config.py
 	python3 tests/test_inspect.py
 	python3 tests/test_differential.py

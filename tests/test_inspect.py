@@ -66,6 +66,17 @@ class InspectTests(unittest.TestCase):
             self.assertEqual(d['source'], 'override')
             self.assertEqual(d['proof_policy'], policy)
 
+    def test_repeatable_include_preserves_order(self):
+        other = self.work / 'other'
+        other.mkdir()
+        self.config.write_text(json.dumps({'include_dirs': ['.']}))
+        p = self.run_cli('config', '--include', other, self.target,
+                         '--json', '--include', self.deps)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        result = json.loads(p.stdout)
+        self.assertEqual(result['include_roots'], [str(other), str(self.deps)])
+        self.assertEqual(result['source'], 'override')
+
     def test_unsupported_preserves_observed_and_separates_effective(self):
         self.config.write_text(json.dumps({'include_dirs': ['deps', '.']}))
         p, d = self.inspect()
@@ -73,13 +84,13 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(d['status'], 'unsupported')
         self.assertEqual(d['config_path'], str(self.config))
         self.assertEqual(d['configured_include_dirs'], ['deps', '.'])
-        self.assertIn('multiple', d['reason'])
+        self.assertIn('overlap', d['reason'])
         self.assertIsNone(d['include_roots'])
         self.assertIsNone(d['proof_policy'])
         p, d = self.inspect('--include', self.deps)
         self.assertEqual(p.returncode, 0)
         self.assertEqual(d['status'], 'ok')
-        self.assertIn('multiple', d['warning'])
+        self.assertIn('overlap', d['warning'])
         self.assertIn('bypasses', d['warning'])
         self.assertEqual(d['include_roots'], [str(self.deps)])
         self.assertEqual(d['proof_policy'], 'not_checked')

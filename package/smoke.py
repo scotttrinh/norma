@@ -60,5 +60,12 @@ try:
             if report.get('config_path') != '/tmp/project/Example.fst.config.json':
                 raise RuntimeError(report)
     run('norma', 'stop')
+    run('mkdir', 'project/other')
+    run('tee', 'project/other/Dep.fst', data=b'module Dep\nlet value : int = 1\n')
+    for first, last, status in [('lib', 'other', 0), ('other', 'lib', 1)]:
+        roots = ['--include', 'project/' + first, '--include', 'project/' + last]
+        for mode in [(), ('--clean',)]:
+            run('norma', 'check', 'project/DepUser.fst', *roots, *mode, expected=status)
+        run('norma', 'stop')
 finally:
     subprocess.run(['docker', 'stop', '-t', '1', container], check=True)

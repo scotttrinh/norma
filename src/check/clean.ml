@@ -22,7 +22,7 @@ let temp_dir () =
     | Unix_error (EEXIST, _, _) -> create (attempts - 1)
   in create 10
 
-let run ~executable ~file ~timeout ~project ~policy =
+let run ~executable ~file ~timeout ~include_dirs ~policy =
   let out_r, out_w = Unix.pipe ~cloexec:true () in
   let err_r, err_w = Unix.pipe ~cloexec:true () in
   let pid =
@@ -37,7 +37,7 @@ let run ~executable ~file ~timeout ~project ~policy =
        Unix.dup2 input Unix.stdin; Unix.dup2 out_w Unix.stdout; Unix.dup2 err_w Unix.stderr;
        List.iter close [input; out_r; out_w; err_r; err_w];
        Unix.execv executable (Array.of_list ([executable; "--message_format"; "json"] @ Config.policy_args policy @
-         (if project then ["--include"; Filename.dirname file] else []) @ [file]))
+         List.concat_map (fun dir -> ["--include"; dir]) include_dirs @ [file]))
      with _ -> Unix._exit 127)
   end;
   List.iter close [out_w; err_w];
@@ -87,10 +87,42 @@ let member key = function `Assoc fields -> Option.value (List.assoc_opt key fiel
 let string = function `String s -> s | _ -> fail "invalid compiler diagnostic"
 let strings = function `List xs -> List.map string xs | _ -> fail "invalid compiler diagnostic"
 
+let normalize_absolute path =
+  let components = String.split_on_char '/' path in
+  let parts = List.fold_left (fun acc part -> match part, acc with
+    | ("" | "."), _ -> acc
+    | "..", _ :: rest -> rest
+    | "..", [] -> []
+    | _, _ -> part :: acc) [] components in
+  "/" ^ String.concat "/" (List.rev parts)
+
+let path_mapper ~file ~path ~include_dirs ~roots =
+  if List.length include_dirs <> List.length roots then fail "invalid staged include directories";
+  let file = normalize_absolute file in
+  let mappings = List.map2 (fun staged root -> normalize_absolute staged, root) include_dirs roots in
+  let map_absolute name =
+    if name = file then Some path else
+    List.find_map (fun (staged, root) ->
+      let prefix = staged ^ "/" in
+      if String.starts_with ~prefix name then
+        Some (Filename.concat root (String.sub name (String.length prefix) (String.length name - String.length prefix)))
+      else None) mappings in
+  fun name ->
+    if not (Filename.is_relative name) then
+      Option.value (map_absolute (normalize_absolute name)) ~default:name
+    else
+      let target_candidate = normalize_absolute (Filename.concat (Filename.dirname file) name) in
+      if target_candidate = file then path else
+      let dirs = List.rev include_dirs @ [Filename.dirname file] in
+      let candidates = List.map (fun dir -> normalize_absolute (Filename.concat dir name)) dirs in
+      match List.find_opt Sys.file_exists candidates with
+      | Some candidate -> Option.value (map_absolute candidate) ~default:name
+      | None -> name
+
 let rec remap ~paths = function
   | `Assoc fields -> `Assoc (List.map (fun (k, v) ->
       k, (match k, v with
-        | "file_name", `String file -> `String (Option.value (List.assoc_opt file paths) ~default:file)
+        | "file_name", `String file -> `String (paths file)
         | _ -> remap ~paths v)) fields)
   | `List xs -> `List (List.map (remap ~paths) xs)
   | j -> j
@@ -152,7 +184,7 @@ let compiler_output ~paths ~status stdout stderr =
     fail "unexpected compiler output";
   !success, List.rev !diagnostics
 
-let check ~path ~source ~timeout ~executable ~snapshot ~include_dir ~policy : Yojson.Safe.t =
+let check ~path ~source ~timeout ~executable ~snapshot ~include_dirs ~policy : Yojson.Safe.t =
   let started = Unix.gettimeofday () in
   let result verdict message diagnostics =
     `Assoc (["verdict", `String verdict; "proof_policy", `String (Config.policy_name policy); "path", `String path;
@@ -166,35 +198,34 @@ let check ~path ~source ~timeout ~executable ~snapshot ~include_dir ~policy : Yo
   let stale () = result "stale" (Some "project changed during clean verification") [] in
   try
     if timeout <= 0. || classify_float timeout = FP_nan || classify_float timeout = FP_infinite then fail "invalid clean timeout";
-    let manifest = Option.map (fun root -> Project.capture ~root ~target:path) include_dir in
+    let manifest = if include_dirs = [] then None else
+      Some (Project.capture_roots ~roots:include_dirs ~target:path) in
     let unchanged () =
       try snapshot path = source &&
-        (match include_dir, manifest with
-         | Some root, Some before -> Project.capture ~root ~target:path = before && snapshot path = source
-         | None, None -> true
-         | _ -> false)
+        (match manifest with
+         | Some before ->
+             Fold.reuse_manifest before (Project.capture_roots ~roots:include_dirs ~target:path) &&
+             snapshot path = source
+         | None -> true)
       with _ -> false
     in
     if not (unchanged ()) then stale () else
     let dir = temp_dir () in
     Fun.protect ~finally:(fun () -> try remove_tree dir with _ -> ()) (fun () ->
-      let file = match manifest with
-        | Some files -> Project.stage ~dir ~target:path ~source files
+      let file, staged_include_dirs = match manifest with
+        | Some files -> Project.stage_roots ~dir ~roots:include_dirs ~target:path ~source files
         | None ->
             let file = Filename.concat dir (Filename.basename path) in
             let fd = Unix.openfile file [O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 in
             let oc = Unix.out_channel_of_descr fd in
             Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc source; flush oc);
-            file
+            file, []
       in
       if not (unchanged ()) then stale () else
-      let outcome = try Ok (run ~executable ~file ~timeout ~project:(manifest <> None) ~policy) with e -> Error e in
+      let outcome = try Ok (run ~executable ~file ~timeout ~include_dirs:staged_include_dirs ~policy) with e -> Error e in
       if not (unchanged ()) then stale () else
       let status, stdout, stderr = match outcome with Ok x -> x | Error e -> raise e in
-      let aliases name original = [Filename.concat dir name, original; name, original; "./" ^ name, original] in
-      let paths = aliases (Filename.basename path) path @ (match include_dir, manifest with
-        | Some root, Some files -> List.concat_map (fun (name, _) -> aliases name (Filename.concat root name)) files
-        | _ -> []) in
+      let paths = path_mapper ~file ~path ~include_dirs:staged_include_dirs ~roots:include_dirs in
       let success, ds = compiler_output ~paths ~status stdout stderr in
       let errors = List.exists (fun (severity, _) -> severity = "error") ds in
       let solver_failure = List.exists (fun (_, d) -> member "code" d = `Int 17) ds in

@@ -67,7 +67,7 @@ class ProjectCorpus(unittest.TestCase):
             self.assertEqual(report['verdict'], ('verified', 'failed')[expected])
         return report
 
-    def test_inspect_upstream_ordered_roots_without_applying_a_subset(self):
+    def test_upstream_ordered_roots_and_cross_directory_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.work = Path(tmp)
             project = self.work / 'dsls'
@@ -76,15 +76,40 @@ class ProjectCorpus(unittest.TestCase):
             config = project / 'DSL.fst.config.json'
             roots = json.loads(config.read_text())['include_dirs']
             flags = [arg for root in roots for arg in ('--include', str(project / root))]
-            self.command('fstar.exe', *flags, target).check_returncode()
             result = self.command(CLI, 'config', target, '--json')
-            self.assertEqual(result.returncode, 2, result)
+            self.assertEqual(result.returncode, 0, result)
             report = json.loads(result.stdout)
             self.assertEqual(report['config_path'], str(config))
             self.assertEqual(report['configured_include_dirs'], roots)
-            self.assertIsNone(report['include_roots'])
-            self.assertEqual(report['status'], 'unsupported')
-            self.assertIn('include_dirs', report['reason'])
+            self.assertEqual(report['include_roots'], [str(project / root) for root in roots])
+
+            def compare_import(expected):
+                direct = self.command('fstar.exe', *flags, target)
+                self.assertEqual(direct.returncode, expected, direct)
+                for mode in [('--clean',), ()]:
+                    check = self.command(CLI, 'check', target, '--json', *mode)
+                    self.assertEqual(check.returncode, expected, check)
+                    data = json.loads(check.stdout)
+                    self.assertEqual(data['verdict'], ('verified', 'failed')[expected])
+                    self.assertEqual(data['config_path'], str(config))
+                self.assertTrue(data['worker_pid'])
+                return data
+
+            try:
+                baseline = compare_import(0)
+                dep = project / roots[0] / 'STLC.Core.fst'
+                (project / 'stlc/STLC.Core.fst').rename(dep)
+                moved = compare_import(0)
+                self.assertNotEqual(moved['worker_pid'], baseline['worker_pid'])
+                original = dep.read_bytes()
+                dep.write_bytes(original.replace(b'index', b'changed_index'))
+                rejected = compare_import(1)
+                self.assertNotEqual(rejected['worker_pid'], moved['worker_pid'])
+                self.assertIn(72, [d['code'] for d in rejected['diagnostics']])
+                dep.write_bytes(original)
+                self.assertNotEqual(compare_import(0)['worker_pid'], rejected['worker_pid'])
+            finally:
+                self.command(CLI, 'stop')
 
     def test_hacl_editor_config_and_sibling_interface(self):
         with tempfile.TemporaryDirectory() as tmp:
