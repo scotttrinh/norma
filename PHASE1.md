@@ -1,93 +1,106 @@
-# Phase 1: norma for coding agents
+# Norma Phase 1: handoff and exit criteria
 
-An agent saves a standalone F* file, runs `norma check File.fst` in a new shell, and gets a trustworthy answer about those bytes. No editor, startup command or protocol knowledge required. Before finishing it runs `norma check File.fst --clean` and the project's normal verification command.
+**Status: in progress. Next task: project-level `norma check`.** The implementation through `23f617ce` is on `main`. Its [CI run](https://github.com/scotttrinh/norma/actions/runs/50551681392) passed. This document describes that baseline as of December 2026. Check `jj st` and `jj log` for later work before starting.
 
-The baseline on the supplied 300-rule Rules.fst was 21.2 ms median through CLI exit for rule299, 861.1 ms for rule150 and 1721.3 ms for rule0 on Linux arm64. Keep the warm last-rule median below 100 ms on that machine. Correctness takes priority. Don't promise speedups for early edits.
+Norma gives developers and coding agents fast, trustworthy feedback on F* projects and the native code that consumes their extracted artifacts. File checks should stay cheap enough to run after each edit. A project check should tell the caller exactly what passed, what failed, and what could not be checked. A fast false green blocks release.
 
-## 1. Daily-driver CLI
+## Start here in a fresh checkout
 
-Build and test one behavior at a time. Keep explicit `start`, `check FILE --no-start --json`, `status` and `stop` for scripts. `norma check` is the default for agents.
+Work from the repository root. Use Nix with flakes enabled. Linux is the reference platform; the development shell also supports Apple Silicon. No preinstalled Norma is required.
 
-- [x] `norma check FILE [--json]` checks first, starting a worker only when the service is absent. Concurrent cold clients converge on one worker. Never retry a request after an ambiguous send. Reject a different target. Recover from a dead worker on the next request.
-- [x] `norma check FILE --clean [--json]` verifies independently with a fresh non-IDE compiler, even without a service. Check identical bytes, confirm the disk snapshot before returning and leave any warm worker untouched. Do not interpret compiler startup failure or timeout as proof failure.
-- [x] Print one short success line or located diagnostics with error code, obligation and context. Keep full structured diagnostics in JSON. Exit 0 for accepted, 1 for rejected, 2 for inconclusive. No stale success.
-- [x] Reap idle workers after ten minutes by default. Make the timeout configurable. Never expire an active check. `doctor` reports toolchain, solver, protocol and runtime problems with actionable messages.
-- [x] Package a native CLI for Linux arm64 and x86_64 with pinned runtime requirements. Smoke test each in a clean sandbox without build tools. Check that separate shell commands retain the same PID. Document a persistent-process fallback for sandboxes that kill background children.
-- [x] Ship concise agent instructions. Dogfood changes to Fold.fst with the installed CLI, then run clean verification and the full test suite. Record wall time and memory on the supplied fixture.
+```sh
+git submodule update --init --depth 1 corpus/FStar
+./dev/shell
+# Inside the shell:
+make
+norma doctor
+norma config src/check/Fold.fst --json
+norma check src/check/Fold.fst --json
+norma check src/check/Fold.fst --clean --json
+norma stop
+norma check src/main.ml --json
+make self-check
+```
 
-Start differential testing here. The first build slice covers automatic startup, readable output, independent clean checks and a public edit-sequence test. It does not require a new daemon protocol.
+Only enter `./dev/shell` in a trusted checkout. It puts `dev/bin/norma` on PATH and sets `NORMA_TRUSTED_ROOT` to this checkout's canonical root. Dune rules can execute project code. For a single command use `./dev/shell -c norma check src/main.ml`. Plain `nix develop` supplies the tools without granting project trust. The minimal runtime images lack the OCaml development tools.
 
-## 2. Correctness gate
+The launcher runs `make` if `./norma` is missing. Otherwise it uses the last working binary so a broken edit remains diagnosable. **Run `make` to test changes to Norma itself.** Stop the worker before changing the daemon, target, toolchain, include order or verification policy. If bootstrap fails, use `dune build @check` and `make` directly. `make clean` removes the last working binary.
 
-Use [FStarLang/FStar](https://github.com/FStarLang/FStar/tree/0d8280a1334fbb451565ec9936b718e430631d51) as the reference corpus. Pin `corpus/FStar` to the compiler revision, currently `v2026.12.06`. Initialize with `git submodule update --init --depth 1 corpus/FStar`, build with `make`, then run `python3 tests/corpus.py` in Linux. For bind-mounted containers initialize on the host.
+Expected results: `doctor` passes, `Fold.fst` reports `verified` with `proof_policy: report_assumes_error`, and `main.ml` reports `accepted` with `scope: module`. `make self-check` checks the F* and OCaml sources under `src/` and `src/check/`. It is a repository-specific Make recipe, not a general project checker.
 
-The first cohort is BinarySearch, Coincidence, GenericSort, Huffman and IntSort from `examples/algorithms`. Test temporary copies only. Compare original, unchanged, appended false refinement, repaired refinement and undo with fresh F* while retaining one worker per file. This is a smoke test, not coverage of upstream's build. Keep expected failures, project-dependent modules and option-sensitive examples separate from standalone positive cases.
+## Next task: implement project-level checking
 
+**Reproduce the gap:** `norma check --json` currently prints usage and exits 2. `src/main.ml` requires a file. Do not change the meaning or cost of `norma check FILE` to fix this.
 
-- [x] Compare persistent and clean verdicts over seeded sequences of body, refinement, signature, deletion, rename, reorder, syntax, undo and redo edits. Save the seed, snapshots, versions and transcript for every disagreement. Include real standalone modules as well as generated examples.
-- [x] Exercise races, stale reads, concurrent startup, crashes, malformed events, timeouts and resource limits. Keep the F* proofs for failure persistence and request/snapshot matching. Keep reuse and verdict decisions in F*, with Unix and JSON at the trusted boundary.
-- [x] Distinguish compiler acceptance from policy compliance. Test admits, assumptions and changed verification options. Never claim assumption-free proofs from compiler exit status alone.
+1. **Start with a failing public CLI test.** Create a temporary trusted Dune project with an F* module, an extraction rule and an OCaml consumer. Use `tests/extraction.py` for the proven cross-language mutation and `tests/test_native.py` for trust and diagnostic examples. Add the test to `make test`. Do not mutate the user's checkout to simulate a failure.
+2. **Define the first supported project contract.** Use Norma itself as the reference. Identify the project root, verification targets, policy and native consumers before claiming coverage. Existing `*.fst.config.json` files describe compiler settings, not a list of required targets. An include tree is not a build plan. Decide how a project declares coverage before adding a new config format. Prefer existing Dune rules where they are sufficient. Document unsupported layouts.
+3. **Implement the no-file path.** Check trust before invoking Dune, including discovery. Use argv, bounded subprocesses and the existing checker adapters. Do not assume `@check` verifies every `.fst`, links an executable or runs tests. Never return success for an empty, unknown or incomplete scope. Do not silently skip a required stage.
+4. **Report useful results.** Support text and `--json`. Report project root, actual scope, stages, checked targets, effective policy, diagnostics with original source locations, and any skipped or inconclusive work. Exit 0 only if every required check accepts; 1 for a conclusive source rejection; 2 for invalid arguments, missing trust, tool failures, stale inputs or unresolved coverage. Specify how mixed failures are reported.
+5. **Prove it end to end.** Exercise the cases below, run the regression commands, update help and docs, and add a project check to CI. Keep `make`, `make self-check` and fresh verification as independent controls while developing the new command.
 
-Run [the correctness gate](docs/gate.md) with `make gate`. Any false green blocks release. Keep the 300-rule benchmark paired with fresh F* on every measured snapshot.
+### Acceptance cases for this task
 
-Local result on Linux arm64, F* 2026.12.06, seed 12, six jobs: 1,000 sequences passed with zero disagreements across 5,000 paired snapshots. The five upstream modules contributed one sequence each. The other 995 used generated modules. Each sequence tested one change followed by undo, redo and undo. This does not cover arbitrary histories or project dependencies.
+- [ ] In the trusted Norma checkout, `norma check` and `norma check --json` cover the declared F* and OCaml targets. Cross-check against `make self-check`, `dune build @check` and a clean build. No hardcoded Norma paths in the general command.
+- [ ] A broken F* proof identifies the verification stage and source range. An `admit` in a strict target is rejected. Restore it and pass.
+- [ ] Change `Fold.reuse_manifest` so F* still verifies but an OCaml caller no longer typechecks. Locate the caller under `src/check/`, not a generated copy. Repair the callers and pass without launching F* again for unchanged inputs.
+- [ ] Test an untrusted checkout, a missing tool, no declared targets, an unsupported configuration and a mid-check edit. None may report success. A project that requires trust must not run build rules before authorization.
+- [ ] Existing F* file checks still reuse one worker and do not trigger a native build. An OCaml module check still works when an unrelated module is broken.
 
-All 26 [benchmark samples](docs/gate-benchmark.jsonl) agreed with fresh verification. End-to-end medians were 24.3 ms at rule299, 1017.8 ms at rule150, 1724.2 ms at rule0 and 15.8 ms unchanged.
+## What already works and where to change it
 
-## 3. Real projects
+| Area | Implementation and contract |
+|---|---|
+| CLI and configuration | `src/main.ml` dispatches commands. `src/config.ml` discovers and parses the nearest `*.fst.config.json`. `src/check/check.ml` applies checker policy. `norma config FILE --json` explains requested and effective settings without starting F* or a worker. `doctor` probes the installed environment. |
+| Incremental F* | `src/check/check.ml` owns Unix sockets, subprocesses, JSON and snapshots. One worker per working-directory service, one active target, serialized checks, automatic startup and ten-minute default idle expiry. `start`, `status`, `stop` and `check FILE --no-start` remain available. |
+| Verified decisions | `src/check/Fold.fst` is verified and extracted. Failure stays sticky. A matching finish triggers a reread, not a pass. Success requires the active request and matching source. Reuse requires equal dependency manifests. These proofs assume faithful decoding, snapshot capture, worker isolation and execution of requested actions by the adapter. |
+| Dependencies and clean checks | `src/check/project.ml` stages private copies of ordered roots, hierarchical `.fst`/`.fsti` files and `fstar.include`. `src/check/clean.ml` runs fresh verification independently. Revalidate all roots together. Changes anywhere in the captured trees invalidate reuse. Never copy project `.checked` files into snapshots. |
+| OCaml consumers | `src/check/ocaml_check.ml` resolves `.ml`/`.mli` ownership through Dune and builds the exact `.cmt`/`.cmti`. Requires `--trust-project` or an exact trusted root. Checks source identity, not a snapshot of the entire Dune graph. `--clean`, `--include` and `--no-start` are F*-only. |
+| Build and self-hosting | `src/check/dune` verifies with `--report_assumes error` before extraction. `src/dune` builds consumers; root `dune` promotes `./norma`. Generated artifacts stay under `_build/`. OCaml-only edits and caller repairs must launch **zero** F* processes. The old Make-only behavior is historical. |
 
-- [x] Choose a representative project. The pinned F* examples use `mk/test.mk`, `--dep full` and per-module checked files. Test `InsertionSort` with `IntSort`, and `LeftistHeap` against its own interface.
-- [ ] Pin compiler, flags, include paths, library environment and interfaces. Obtain dependency information from F* where possible.
+### Correctness constraints to preserve
 
-The checker discovers the nearest `*.fst.config.json` or accepts ordered `--include DIR` overrides. See [discovery and restrictions](README.md#project-configuration-discovery). Stage the tree of `.fst`, `.fsti` and `fstar.include` files, never caller-supplied checked files. Treat every source in that tree as relevant. This can cost an extra restart but handles added files and name resolution changes without trusting an incomplete import scan. `examples/Cfg.fst.config.json` names an in-tree compiler and `src/fstar.include` lists many directories. Do not silently run a project-supplied executable or assume this slice reproduces those configurations.
+- Exit 2 is never a pass. Check the exact bytes sent to F*, then reread before reporting. Return retryable stale results on detected changes. Never retry an ambiguously sent request. Discard a worker on timeout, EOF, malformed protocol or desynchronization. A `full-buffer-finished` event alone proves nothing.
+- Pin the [F* corpus](https://github.com/FStarLang/FStar/tree/0d8280a1334fbb451565ec9936b718e430631d51) to the compiler revision, currently `v2026.12.06`. Never run a compiler named by an untrusted project config. The only supported nonempty editor option list is `["--report_assumes", "error"]`. Explicit `--include` overrides roots, not a supported strict policy. Strict and default workers are not interchangeable. Error 335 catches `admit` and `--lax`, but this compiler still accepts some `assume val` declarations. Do not claim assumption-free verification.
+- Preserve include order. Later roots can shadow earlier implementations. A consumer can use an interface without validating its implementation. Targets with a matching interface use fresh verification because the pinned IDE disagreed with fresh F* on upstream `LeftistHeap`. Preserve that fallback until there is evidence it is safe to remove.
+- File checks do not establish project validity. `--clean` starts a new F* process, not a clean build of the whole project. Never weaken contracts, add admits, or turn a tool failure into source acceptance to make a test pass.
 
-Run `python3 tests/project_corpus.py` after building. It copies the selected sources and their upstream Makefile into temporary directories, runs the upstream `make verify` with a fresh cache, and compares direct F*, Norma clean and default checks. Renaming `sorted_smaller` in `IntSort` must break `InsertionSort` with error 72. Requiring `singleton` to return an empty list must break `LeftistHeap` with error 19. With the original `LeftistHeap.fsti`, F* 2026.12.06 accepted the fresh build but `--ide` reported spurious error 19 in the interface itself. Targets with their own interface therefore need independent verification.
+## Validation checklist
 
-The upstream `tests/incl/hierarchical.pos` and `.neg` cases check path-derived module names. Verify that `A/B/C.fst` supplies `A.B.C` but not `C`, and that a stale `A.B.C.fst.checked` cannot hide a source edit.
+Run these from the development shell. After each meaningful edit, check the changed file with `norma check FILE`. Use `make` before testing new CLI behavior. Run builds that write `_build/` or `./norma` sequentially; a concurrent `make clean` can invalidate a running test.
 
-- [x] Invalidate conservatively on relevant changes. When identity cannot be established, use a supported clean build or return inconclusive. Test dependency edits and `.fsti` changes against the project build.
+```sh
+make self-check
+make test
+make extraction-bench SAMPLES=1 > /tmp/norma-extraction.json
+python3 tests/dev_shell.py
+python3 tests/dogfood.py
+python3 tests/corpus.py
+python3 tests/project_corpus.py
+make gate
+python3 bench.py fixtures/workload/Rules.fst > /tmp/norma-benchmark.jsonl
+```
 
-Done when the representative project works without weakening its build policy. Keep one worker until memory measurements justify a bounded pool. No LSP, watcher, custom solver cache or speculative invalidation.
+`make test` runs proof/build and CLI regressions. The other commands cover bootstrap recovery, cross-language failure and repair, the pinned upstream projects and the longer correctness gate. `make gate` compares 1,000 seeded sequences, five snapshots each, using persistent and fresh checks. Five sequences use upstream modules and 995 use generated examples. This is **not** a multi-file differential gate. Any unexplained disagreement blocks release. Replay a saved case with `python3 tests/gate.py --replay gate-artifacts/CASE`.
 
-## Priorities for the rest of Phase 1
+The 300-rule benchmark checks 26 snapshots against fresh F*. Keep warm last-rule median below 100 ms on the reference Linux arm64 machine; correctness takes priority. Do not assume similar gains for early edits or enforce local timing thresholds on hosted runners. See [measurements](SETUP.md), [gate details](docs/gate.md), [extraction measurements](docs/extraction.md) and [CI](.github/workflows/ci.yml) for supporting evidence.
 
-Norma understands F* development and the code that consumes its artifacts. It does not need a generic language plugin system, a Python checker or a replacement for the project's build graph. Reuse discovery, process execution and diagnostics where needed. Let each toolchain own its semantics.
+## Remaining Phase 1 work after project checking
 
-### 3a. Finish F* discovery and verification policy
+### Reliability
 
-- [x] Discover the nearest editor config and snapshot hierarchical sources and `fstar.include` under one root. Reject ambiguity, unsafe paths and unsupported settings.
-- [x] Start with Norma's `make verify` policy: support exactly `--report_assumes error` in editor config. Compare warm and clean checks with direct F*, expose the effective policy, and prevent reuse across policy changes. Test `admit`, permissive directives and recovery. This flag alone does not rule out every assumption.
-- [x] Explain requested and effective settings with `norma config FILE` without launching a verifier. Never execute a compiler selected by an untrusted config.
-- [x] Resolve ordered include roots for checks. Preserve root order in worker identity and compare against direct F* using `examples/dsls/DSL.fst.config.json`. With F* 2026.12.06, the last of two `--include` roots won for competing `Dep.fst` files. When one root supplied `Dep.fsti` and the other `Dep.fst`, a consumer used the interface in both orders. The project tests exercise both cases and move `STLC.Core` between roots before breaking and restoring the import. A successful consumer check does not validate the implementation against the interface.
+- [ ] Detect incompatible changes to the compiler, solver, flags and library environment across sessions. Today the service assumes a stable installation; restart it after changes. Define the supported configuration contract and fail closed outside it.
+- [ ] Extend seeded comparisons to multi-file edits, interface changes, root reordering, shadowing and policy changes. Compare against independent project builds, not only two Norma modes. Save reproducible failures.
+- [ ] Measure cold and warm project-level latency and memory. Keep conservative whole-tree invalidation unless a compiler-derived dependency closure can be shown equally safe.
 
-### 4. Understand extraction before changing the build
+### Agent evaluation
 
-- [x] Trace Norma's `.fst` → checked module → extracted OCaml → native consumer pipeline. Measure clean builds, no-op rebuilds and F*-only and OCaml-only edits. Record which commands rerun.
-- [x] Demonstrate an F* signature change that verifies but breaks an OCaml caller. Keep it as a regression for the native build. Keep generated code out of source control.
+- [ ] Pair fresh-only and persistent runs with the same model, repository, tasks, prompts and budget. Include refinement implementation, proof repair, lemma introduction, refactoring, stronger contracts and interfaces.
+- [ ] Publish reproducible task definitions and results in the repository. Report completion, wall time, verification wait, attempts, tokens, invalid intermediate states and proof escapes. Require independent clean verification and contract review for every counted success.
 
-Run `make extraction-bench` for the [build graph, regression and baseline](docs/extraction.md). OCaml-only edits rerun both F* commands but produce no new query-stat lines with a warm checked cache.
+### Deferred unless a concrete project needs it
 
-### 5. Use Dune for native F* development
+Generic task execution, Python checking, language plugins, LSP integration, watchers, custom solver caches, speculative invalidation and worker pools are not Phase 1 requirements. Let Dune and native build tools own their graphs. Do not expand into a general polyglot task runner.
 
-- [x] Model verification, extraction and compilation as Dune rules. Compare with the baseline before replacing Makefile internals. Preserve proof flags and the existing CI and packaging entry points.
-- [x] Check OCaml consumers in F* projects via Dune. Prove that an OCaml-only edit does not rerun F* and an extracted interface change rebuilds its consumers. Keep `norma check File.fst` fast and independent of a native rebuild.
+## Phase 1 exit criteria
 
-### 6. Check a project end to end
-
-- [ ] Make `norma check` without a file verify configured F* targets and typecheck their native consumers. Report the failing stage, source location and actual scope. Distinguish rejection from tool failure. Running project build rules requires trust in the project.
-- [x] Dogfood on Norma: break a caller with a verified F* edit, locate the OCaml error, repair it, and pass without replaying unchanged proofs. Keep a clean bootstrap path that does not require an existing Norma binary. `make extraction-bench SAMPLES=1` checks the cross-language repair; `make self-check` checks the checkout's own sources, and `python3 tests/dev_shell.py` exercises bootstrap and failed-build recovery. The repo-specific Make target does not replace general project discovery for `norma check` without a file.
-
-### 7. Delegate external tasks only when needed
-
-- [ ] When a real project requires it, invoke an explicitly configured task by argv with bounded execution and clear status. Leave Python tests, Nix checks and other external tools to their native runners. Do not infer language support or execute discovered tasks automatically.
-
-## 8. Agent evaluation
-
-- [ ] Pair fresh-only and persistent runs with the same model, repository, prompts and budget. Cover implementing refinements, repairing proofs, introducing lemmas, refactoring, strengthening contracts and implementing interfaces.
-- [ ] Report completion rate, wall time, verification wait, attempts, tokens, invalid intermediate states and proof escapes. Require independent clean project verification and contract review for every counted success.
-
-Done when the paired results and task definitions are reproducible. Faster checks alone do not establish better agent outcomes.
-
-## Decisions to revisit
-
-No decision blocks the first slice. The first packaging target is a persistent Linux container, tested offline on arm64 and emulated amd64. The only supported editor flag is `--report_assumes error`. The upstream compiler configuration selects a stage-specific executable and enables `--lax`; do not inherit these automatically. Keep all builds local until publication is explicitly requested.
+Phase 1 is complete when the project-level acceptance cases pass on Norma and a representative upstream project, the reliability checks have no unexplained disagreements, and the paired agent evaluation is reproducible. Record the supported scope and limitations with the results. Until then, treat Norma as fast feedback alongside the project's independent verification process.
