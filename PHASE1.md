@@ -84,7 +84,7 @@ In the current macOS validation, `./dev/shell -c make self-check` passed. A targ
 
 `./dev/shell -c make test` failed in `tests/test_project.py`: 22 tests ran with two failures and one error. The reported causes were a case-insensitive filesystem collision, a following hardlink subcase that lost `Dep.fst`, and a `/tmp` versus `/private/tmp` diagnostic-path comparison. The suite stopped there; later recipes were not completed as part of that run.
 
-CI is configured on `ubuntu-24.04` to run both gates and corpus scripts; there is no current Linux CI result confirming this revision. Linux remains the reference platform. Apple Silicon is supported by the Nix shell, but macOS results must be identified as such, not substituted for Linux CI.
+CI is configured on `ubuntu-24.04` to run both gates and corpus scripts; run [`50650220950`](https://github.com/scotttrinh/norma/actions/runs/50650220950) (`dd77213c`) passed all steps in 18m12s. Linux remains the reference platform. Apple Silicon is supported by the Nix shell, and macOS results should still be identified separately from Linux CI.
 
 The 300-rule benchmark checks 26 snapshots against fresh F*. Keep warm last-rule median below 100 ms on the reference Linux arm64 machine; correctness takes priority. Do not assume similar gains for early edits or enforce local timing thresholds on hosted runners. See [measurements](SETUP.md), [extraction measurements](docs/extraction.md) and [CI](.github/workflows/ci.yml) for evidence and configuration.
 
@@ -100,8 +100,8 @@ Checked items describe work present in the checkout or a specific recorded obser
 - [x] Run `make self-check` on macOS.
 - [x] Run the upstream file-check corpus on macOS; the project-corpus rerun passed with canonical `TMPDIR`, as detailed above.
 - [x] Measure cold, warm unchanged and warm OCaml-edit project checks on macOS ([results](docs/project-check.md)).
-- [ ] Resolve the macOS test filesystem and diagnostic-path failures, including the original project-corpus path sensitivity, and rerun the full `make test` suite.
-- [ ] Confirm a successful Linux CI run for the relevant revision.
+- [x] Resolve the macOS test filesystem and diagnostic-path failures, including the original project-corpus path sensitivity, and rerun the full `make test` suite (`5dcfae18`: 221 tests, 14 skipped, 0 failures; `tests/project_corpus.py`: 7/7 without `TMPDIR` override).
+- [x] Confirm a successful Linux CI run for the relevant revision: [`50650220950`](https://github.com/scotttrinh/norma/actions/runs/50650220950) on `dd77213c` passed all steps on `ubuntu-24.04` in 18m12s (including declared project check, full `make test`, extraction benchmark, upstream corpus, 1,000-sequence gate, multi-file gate, and benchmark).
 - [ ] Validate the fingerprint contract for supported compiler, solver, flags and libraries. It does not detect all in-place external library changes; restart the worker after toolchain changes and keep the installation stable.
 - [ ] Expand the bounded multi-file comparisons and compare project-mode results against independent project builds. Save reproducible failures and confirm the relevant Linux CI run.
 - [ ] Extend project-level latency and memory measurements to the reference Linux platform. Keep conservative whole-tree invalidation unless a compiler-derived dependency closure can be shown equally safe.
