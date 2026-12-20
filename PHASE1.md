@@ -1,6 +1,6 @@
 # Norma Phase 1: handoff and exit criteria
 
-**Status: in progress. Next task: project-level `norma check`.** The implementation through `23f617ce` is on `main`. Its [CI run](https://github.com/scotttrinh/norma/actions/runs/50551681392) passed. This document describes that baseline as of December 2026. Check `jj st` and `jj log` for later work before starting.
+**Status: Phase 1 in progress; Milestone 4 evaluation and release evidence remain open.** Project-level checking, environment fingerprinting, a multi-file gate and project benchmarks have been implemented. This document describes the checkout as of December 2026; check the working-tree status and history for later work. Implementation and test coverage are not themselves evidence that the Phase 1 exit criteria have passed.
 
 Norma gives developers and coding agents fast, trustworthy feedback on F* projects and the native code that consumes their extracted artifacts. File checks should stay cheap enough to run after each edit. A project check should tell the caller exactly what passed, what failed, and what could not be checked. A fast false green blocks release.
 
@@ -28,23 +28,15 @@ The launcher runs `make` if `./norma` is missing. Otherwise it uses the last wor
 
 Expected results: `doctor` passes, `Fold.fst` reports `verified` with `proof_policy: report_assumes_error`, and `main.ml` reports `accepted` with `scope: module`. `make self-check` checks the F* and OCaml sources under `src/` and `src/check/`. It is a repository-specific Make recipe, not a general project checker.
 
-## Next task: implement project-level checking
+## Project-level checking: implemented scope and evidence still needed
 
-**Reproduce the gap:** `norma check --json` currently prints usage and exits 2. `src/main.ml` requires a file. Do not change the meaning or cost of `norma check FILE` to fix this.
+`norma check` without a file finds the nearest `dune-project` and requires a trusted project and a version 1 `norma-project.json`. The manifest declares nonempty verification and native Dune targets and the project inputs to snapshot. Norma builds verification targets first, then native targets, reports both stages and rereads declared inputs; changed inputs are inconclusive. A verification failure skips the native stage. Exit 0 means the declared targets were accepted, 1 a recognized source rejection, and 2 an error or stale check.
 
-1. **Start with a failing public CLI test.** Create a temporary trusted Dune project with an F* module, an extraction rule and an OCaml consumer. Use `tests/extraction.py` for the proven cross-language mutation and `tests/test_native.py` for trust and diagnostic examples. Add the test to `make test`. Do not mutate the user's checkout to simulate a failure.
-2. **Define the first supported project contract.** Use Norma itself as the reference. Identify the project root, verification targets, policy and native consumers before claiming coverage. Existing `*.fst.config.json` files describe compiler settings, not a list of required targets. An include tree is not a build plan. Decide how a project declares coverage before adding a new config format. Prefer existing Dune rules where they are sufficient. Document unsupported layouts.
-3. **Implement the no-file path.** Check trust before invoking Dune, including discovery. Use argv, bounded subprocesses and the existing checker adapters. Do not assume `@check` verifies every `.fst`, links an executable or runs tests. Never return success for an empty, unknown or incomplete scope. Do not silently skip a required stage.
-4. **Report useful results.** Support text and `--json`. Report project root, actual scope, stages, checked targets, effective policy, diagnostics with original source locations, and any skipped or inconclusive work. Exit 0 only if every required check accepts; 1 for a conclusive source rejection; 2 for invalid arguments, missing trust, tool failures, stale inputs or unresolved coverage. Specify how mixed failures are reported.
-5. **Prove it end to end.** Exercise the cases below, run the regression commands, update help and docs, and add a project check to CI. Keep `make`, `make self-check` and fresh verification as independent controls while developing the new command.
+The manifest is a **trusted declaration**, not an independently discovered build plan: the project owner must include all relevant inputs and ensure Dune rules actually enforce the stated `report_assumes_error` policy and produce the intended artifacts. Norma cannot establish that an omitted target or external dependency was checked. A declared native executable can link, but the project check does not automatically run tests; `dune build @check` also does not imply verification or linking. Unsupported layouts, missing trust, tools or declarations must not become successes. Continue using independent project builds and policy review.
 
-### Acceptance cases for this task
+Norma's [manifest](norma-project.json) declares `Fold.fst` and its checked target, `src/main.exe`, and the listed input trees. The public CLI regression tests in [tests/test_project_check.py](tests/test_project_check.py), [tests/test_project_check_race.py](tests/test_project_check_race.py) and [tests/test_project_check_norma.py](tests/test_project_check_norma.py) exercise the contract, including temporary-project proof and extracted-caller failures and repair. These tests are in `make test`; their presence is not a substitute for recording a successful run. CI is configured to run a project check, but a workflow definition alone does not confirm the current revision passed on Linux.
 
-- [ ] In the trusted Norma checkout, `norma check` and `norma check --json` cover the declared F* and OCaml targets. Cross-check against `make self-check`, `dune build @check` and a clean build. No hardcoded Norma paths in the general command.
-- [ ] A broken F* proof identifies the verification stage and source range. An `admit` in a strict target is rejected. Restore it and pass.
-- [ ] Change `Fold.reuse_manifest` so F* still verifies but an OCaml caller no longer typechecks. Locate the caller under `src/check/`, not a generated copy. Repair the callers and pass without launching F* again for unchanged inputs.
-- [ ] Test an untrusted checkout, a missing tool, no declared targets, an unsupported configuration and a mid-check edit. None may report success. A project that requires trust must not run build rules before authorization.
-- [ ] Existing F* file checks still reuse one worker and do not trigger a native build. An OCaml module check still works when an unrelated module is broken.
+For the remaining acceptance evidence, compare text and JSON project checks against `make self-check`, `dune build @check` and a clean build; run the failure, repair, trust, stale-input and file-check regressions. Confirm a representative upstream project using its own independent build as well. The pinned upstream projects tested here are non-Dune layouts and are covered by multi-root **file** checking, not no-file Dune mode. [tests/project_corpus.py](tests/project_corpus.py) compares selected upstream examples with direct F* and, where applicable, their Make-based builds; it does not establish whole-project coverage.
 
 ## What already works and where to change it
 
@@ -55,6 +47,8 @@ Expected results: `doctor` passes, `Fold.fst` reports `verified` with `proof_pol
 | Verified decisions | `src/check/Fold.fst` is verified and extracted. Failure stays sticky. A matching finish triggers a reread, not a pass. Success requires the active request and matching source. Reuse requires equal dependency manifests. These proofs assume faithful decoding, snapshot capture, worker isolation and execution of requested actions by the adapter. |
 | Dependencies and clean checks | `src/check/project.ml` stages private copies of ordered roots, hierarchical `.fst`/`.fsti` files and `fstar.include`. `src/check/clean.ml` runs fresh verification independently. Revalidate all roots together. Changes anywhere in the captured trees invalidate reuse. Never copy project `.checked` files into snapshots. |
 | OCaml consumers | `src/check/ocaml_check.ml` resolves `.ml`/`.mli` ownership through Dune and builds the exact `.cmt`/`.cmti`. Requires `--trust-project` or an exact trusted root. Checks source identity, not a snapshot of the entire Dune graph. `--clean`, `--include` and `--no-start` are F*-only. |
+| Declared project | `src/check/project_check.ml` snapshots manifest inputs and invokes Dune for the declared verification and native stages. Scope and policy depend on the trusted manifest and build rules, not automatic whole-project discovery. |
+| Session environment | `src/check/check.ml` fingerprints the compiler and solver identities and selected environment variables and rejects mismatches. It does not snapshot the contents of every external library or prove the toolchain immutable; maintain a stable installation and restart after changes. |
 | Build and self-hosting | `src/check/dune` verifies with `--report_assumes error` before extraction. `src/dune` builds consumers; root `dune` promotes `./norma`. Generated artifacts stay under `_build/`. OCaml-only edits and caller repairs must launch **zero** F* processes. The old Make-only behavior is historical. |
 
 ### Correctness constraints to preserve
@@ -77,25 +71,45 @@ python3 tests/dogfood.py
 python3 tests/corpus.py
 python3 tests/project_corpus.py
 make gate
+make multi-file-gate
+python3 tests/project_bench.py --samples 3
 python3 bench.py fixtures/workload/Rules.fst > /tmp/norma-benchmark.jsonl
 ```
 
-`make test` runs proof/build and CLI regressions. The other commands cover bootstrap recovery, cross-language failure and repair, the pinned upstream projects and the longer correctness gate. `make gate` compares 1,000 seeded sequences, five snapshots each, using persistent and fresh checks. Five sequences use upstream modules and 995 use generated examples. This is **not** a multi-file differential gate. Any unexplained disagreement blocks release. Replay a saved case with `python3 tests/gate.py --replay gate-artifacts/CASE`.
+`make test` runs proof/build and CLI regressions. The other commands cover bootstrap recovery, cross-language failure and repair, pinned upstream examples and correctness gates. `make gate` compares 1,000 seeded sequences, five snapshots each, using persistent and fresh checks: five upstream modules and 995 generated examples. `make multi-file-gate` separately compares persistent file checks with fresh direct F* processes across multi-file edits, interfaces, root ordering and policy changes; it does not test Dune project mode. Any unexplained disagreement blocks release. Replay saved cases using the corresponding script as described in [gate details](docs/gate.md).
 
-The 300-rule benchmark checks 26 snapshots against fresh F*. Keep warm last-rule median below 100 ms on the reference Linux arm64 machine; correctness takes priority. Do not assume similar gains for early edits or enforce local timing thresholds on hosted runners. See [measurements](SETUP.md), [gate details](docs/gate.md), [extraction measurements](docs/extraction.md) and [CI](.github/workflows/ci.yml) for supporting evidence.
+The recorded December 2026 macOS Apple Silicon multi-file run had 24 sequences and no failures or disagreements; [project measurements](docs/project-check.md) report three macOS samples. In a current macOS run, `tests/corpus.py` passed 25 checks across five files. The initial `tests/project_corpus.py` run had five passes and two failures on `/tmp` versus `/private/tmp` string comparisons before verification. A rerun with `./dev/shell -c env TMPDIR=/private/tmp python3 tests/project_corpus.py` passed all seven tests in 24.554 seconds. The rerun does not fix the original path sensitivity. These are local observations, not Linux confirmation or general performance guarantees.
 
-## Remaining Phase 1 work after project checking
+In the current macOS validation, `./dev/shell -c make self-check` passed. A targeted project-check run, `./dev/shell -c sh -c 'python3 tests/test_project_check.py && python3 tests/test_project_check_race.py && python3 tests/test_project_check_norma.py'`, passed 41, 2 and 2 tests respectively in 17.4 seconds. This supplies project-check regression evidence but does not establish full-suite or Linux success.
 
-### Reliability
+`./dev/shell -c make test` failed in `tests/test_project.py`: 22 tests ran with two failures and one error. The reported causes were a case-insensitive filesystem collision, a following hardlink subcase that lost `Dep.fst`, and a `/tmp` versus `/private/tmp` diagnostic-path comparison. The suite stopped there; later recipes were not completed as part of that run.
 
-- [ ] Detect incompatible changes to the compiler, solver, flags and library environment across sessions. Today the service assumes a stable installation; restart it after changes. Define the supported configuration contract and fail closed outside it.
-- [ ] Extend seeded comparisons to multi-file edits, interface changes, root reordering, shadowing and policy changes. Compare against independent project builds, not only two Norma modes. Save reproducible failures.
-- [ ] Measure cold and warm project-level latency and memory. Keep conservative whole-tree invalidation unless a compiler-derived dependency closure can be shown equally safe.
+CI is configured on `ubuntu-24.04` to run both gates and corpus scripts; there is no current Linux CI result confirming this revision. Linux remains the reference platform. Apple Silicon is supported by the Nix shell, but macOS results must be identified as such, not substituted for Linux CI.
+
+The 300-rule benchmark checks 26 snapshots against fresh F*. Keep warm last-rule median below 100 ms on the reference Linux arm64 machine; correctness takes priority. Do not assume similar gains for early edits or enforce local timing thresholds on hosted runners. See [measurements](SETUP.md), [extraction measurements](docs/extraction.md) and [CI](.github/workflows/ci.yml) for evidence and configuration.
+
+## Milestone implementation and remaining validation
+
+Checked items describe work present in the checkout or a specific recorded observation, not Phase 1 completion.
+
+### Project checking and reliability
+
+- [x] Implement declared Dune project checks with trust, stages and input-change detection; add public CLI regression cases ([implementation](src/check/project_check.ml), [tests](tests/test_project_check_norma.py)). The three targeted project-check suites passed on macOS as recorded above.
+- [x] Implement session fingerprinting and mismatch regression cases for selected compiler, solver and environment changes ([implementation](src/check/check.ml), [tests](tests/test_env_fingerprint.py)).
+- [x] Implement the multi-file differential gate and record a 24-sequence macOS run ([gate details](docs/gate.md)). It compares file checks with fresh F*, not Dune project checks.
+- [x] Run `make self-check` on macOS.
+- [x] Run the upstream file-check corpus on macOS; the project-corpus rerun passed with canonical `TMPDIR`, as detailed above.
+- [x] Measure cold, warm unchanged and warm OCaml-edit project checks on macOS ([results](docs/project-check.md)).
+- [ ] Resolve the macOS test filesystem and diagnostic-path failures, including the original project-corpus path sensitivity, and rerun the full `make test` suite.
+- [ ] Confirm a successful Linux CI run for the relevant revision.
+- [ ] Validate the fingerprint contract for supported compiler, solver, flags and libraries. It does not detect all in-place external library changes; restart the worker after toolchain changes and keep the installation stable.
+- [ ] Expand the bounded multi-file comparisons and compare project-mode results against independent project builds. Save reproducible failures and confirm the relevant Linux CI run.
+- [ ] Extend project-level latency and memory measurements to the reference Linux platform. Keep conservative whole-tree invalidation unless a compiler-derived dependency closure can be shown equally safe.
 
 ### Agent evaluation
 
-- [ ] Pair fresh-only and persistent runs with the same model, repository, tasks, prompts and budget. Include refinement implementation, proof repair, lemma introduction, refactoring, stronger contracts and interfaces.
-- [ ] Publish reproducible task definitions and results in the repository. Report completion, wall time, verification wait, attempts, tokens, invalid intermediate states and proof escapes. Require independent clean verification and contract review for every counted success.
+- [x] Publish task definitions and fixtures covering refinement implementation, proof repair, lemma introduction, refactoring, stronger contracts and interfaces, plus a paired-manifest scorer and instructions ([tasks](eval/tasks.json), [instructions](docs/agent-eval.md), [scorer](eval/score.py)). `./dev/shell -c python3 tests/test_eval_harness.py` passed seven tests. The scorer consumes reported attestations; it does not itself run verification or review contracts.
+- [ ] Run paired fresh-only and persistent evaluations with the same model, repository, tasks, prompts and budget; publish completion, wall time, verification wait, attempts, tokens, invalid intermediate states and proof escapes. Require independent clean verification and contract review for every counted success.
 
 ### Deferred unless a concrete project needs it
 
