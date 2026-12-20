@@ -22,11 +22,7 @@ INTERPOSER = r'''
 #include <stdio.h>
 #include <limits.h>
 
-static ssize_t hooked_read(int fd, void *buf, size_t size) {
-#ifndef __APPLE__
-  static ssize_t (*real_read)(int, void *, size_t);
-  if (!real_read) real_read = dlsym(RTLD_NEXT, "read");
-#endif
+static void maybe_race(int fd) {
   static int fired;
   const char *marker = getenv("NORMA_RACE_READY");
   const char *later = getenv("NORMA_RACE_LATER");
@@ -57,14 +53,14 @@ static ssize_t hooked_read(int fd, void *buf, size_t size) {
       }
     }
   }
-#ifdef __APPLE__
-  return read(fd, buf, size);
-#else
-  return real_read(fd, buf, size);
-#endif
 }
 
 #ifdef __APPLE__
+static ssize_t hooked_read(int fd, void *buf, size_t size) {
+  maybe_race(fd);
+  return read(fd, buf, size);
+}
+
 __attribute__((used)) static struct { const void *replacement; const void *original; }
 interpose[] __attribute__((section("__DATA,__interpose"))) = {
   { (const void *)hooked_read, (const void *)read }
@@ -72,7 +68,20 @@ interpose[] __attribute__((section("__DATA,__interpose"))) = {
 #else
 __attribute__((constructor))
 static void clear_preload(void) { unsetenv("LD_PRELOAD"); }
-ssize_t read(int fd, void *buf, size_t size) { return hooked_read(fd, buf, size); }
+
+ssize_t read(int fd, void *buf, size_t size) {
+  static ssize_t (*real_read)(int, void *, size_t);
+  if (!real_read) real_read = dlsym(RTLD_NEXT, "read");
+  maybe_race(fd);
+  return real_read(fd, buf, size);
+}
+
+ssize_t __read_chk(int fd, void *buf, size_t nbytes, size_t buflen) {
+  static ssize_t (*real_read_chk)(int, void *, size_t, size_t);
+  if (!real_read_chk) real_read_chk = dlsym(RTLD_NEXT, "__read_chk");
+  maybe_race(fd);
+  return real_read_chk(fd, buf, nbytes, buflen);
+}
 #endif
 '''
 
