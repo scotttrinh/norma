@@ -150,6 +150,81 @@ let executable () =
   | Some p -> Unix.realpath p
   | None -> fail "F* executable not found"
 
+let session_fingerprint () =
+  List.iter (fun name ->
+    if Sys.getenv_opt name <> None then
+      fail (name ^ " is unsupported; use a supported config and run norma stop first"))
+    ["FSTAR_OPTIONS"; "FSTAR_FLAGS"; "FSTAR_ARGS"];
+  List.iter (fun name ->
+    match Sys.getenv_opt name with
+    | Some value when List.exists (fun dir -> dir = "" || Filename.is_relative dir)
+                        (String.split_on_char ':' value) ->
+        fail (name ^ " must contain absolute, nonempty paths; run norma stop first")
+    | _ -> ()) ["FSTAR_LIB"; "OCAMLPATH"; "LD_LIBRARY_PATH"; "DYLD_LIBRARY_PATH"];
+  let identity path =
+    try
+      let resolved = Unix.realpath path in
+      let st = Unix.stat resolved in
+      if st.st_kind <> S_REG then fail "tool executable is not a regular file";
+      `List [`String resolved; `Int st.st_dev; `Int st.st_ino; `Int st.st_size;
+             `String (Printf.sprintf "%.17g" st.st_mtime);
+             `String (Printf.sprintf "%.17g" st.st_ctime); `Int st.st_perm]
+    with Unix_error ((ENOENT | ENOTDIR), _, _) -> `Null in
+  let path = Option.value (Sys.getenv_opt "PATH") ~default:"/usr/bin:/bin" in
+  let path_dirs = String.split_on_char ':' path in
+  if List.exists (fun dir -> dir = "" || Filename.is_relative dir) path_dirs then
+    fail "relative or empty PATH entries are unsupported; use absolute paths and run norma stop first";
+  let entries dir =
+    try
+      let handle = Unix.opendir dir in
+      Fun.protect ~finally:(fun () -> Unix.closedir handle) (fun () ->
+        let rec loop count acc =
+          match Unix.readdir handle with
+          | "." | ".." -> loop count acc
+          | name ->
+              if count >= 65536 then fail "tool search directory is too large";
+              loop (count + 1) (name :: acc)
+          | exception End_of_file -> List.sort String.compare acc in
+        loop 0 [])
+    with Unix_error ((ENOENT | ENOTDIR), _, _) -> [] in
+  let exe = executable () in
+  let lib = Filename.concat (Filename.dirname (Filename.dirname exe)) "lib/fstar" in
+  let lib_dirs = lib :: Option.to_list (Sys.getenv_opt "FSTAR_LIB") in
+  let executable_identity path =
+    try
+      Unix.access path [X_OK];
+      if (Unix.stat path).st_kind = S_REG then Some (`List [`String path; identity path]) else None
+    with Unix_error ((ENOENT | ENOTDIR | EACCES), _, _) -> None in
+  let solvers =
+    let on_path = List.concat_map (fun dir ->
+      entries dir |> List.filter_map (fun name ->
+        let lowercase = String.lowercase_ascii name in
+        if lowercase = "z3" || String.starts_with ~prefix:"z3-" lowercase then
+          executable_identity (Filename.concat dir name) else None)) path_dirs in
+    let bundled = List.concat_map (fun dir ->
+      entries dir |> List.filter_map (fun name ->
+        if String.starts_with ~prefix:"z3-" (String.lowercase_ascii name) then
+          let path = Filename.concat dir (name ^ "/bin/z3") in
+          match identity path with `Null -> None | info -> Some (`List [`String path; info])
+        else None)) lib_dirs in
+    on_path @ bundled in
+  let environment = Unix.environment () |> Array.to_list |> List.filter_map (fun entry ->
+    match String.index_opt entry '=' with
+    | None -> None
+    | Some i ->
+        let name = String.sub entry 0 i in
+        if String.starts_with ~prefix:"FSTAR" name || String.starts_with ~prefix:"Z3" name ||
+           String.starts_with ~prefix:"LD_" name || String.starts_with ~prefix:"DYLD_" name ||
+           List.mem name ["PATH"; "OCAMLPATH"; "HOME"] then
+          Some entry else None) |> List.sort String.compare in
+  let compiler = match identity exe with
+    | `Null -> fail "F* executable changed during fingerprinting; run norma stop first"
+    | identity -> identity in
+  hash (Yojson.Safe.to_string (`List [compiler; `List solvers;
+                                     `List (List.map (fun s -> `String s) environment)]))
+
+let mismatch () = fail "toolchain or environment does not match running session; run norma stop first"
+
 let spawn_worker exe dir path generation includes policy =
   let child_in, parent_in = Unix.pipe ~cloexec:true () in
   let parent_out, child_out = Unix.pipe ~cloexec:true () in
@@ -378,7 +453,8 @@ let stale_result message result =
               List.filter (fun (key, _) -> not (List.mem key ["verdict"; "message"; "retryable"])) fields)
   | _ -> fail "invalid check result"
 
-let serve project dir socket lock path include_dirs policy ready idle =
+let serve project dir socket lock path include_dirs policy fingerprint ready idle =
+  if session_fingerprint () <> fingerprint then mismatch ();
   let exe = executable () in
   let lockfd = lock_file lock in
   (try Unix.lockf lockfd F_TLOCK 0 with
@@ -439,7 +515,9 @@ let serve project dir socket lock path include_dirs policy ready idle =
       let source = match manifest with None -> "" | Some _ -> snapshot path in
       ignore (start_worker source manifest)
     end;
+    if session_fingerprint () <> fingerprint then mismatch ();
     send ready (`Assoc ["verdict", `String "ready"; "path", `String path;
+                        "fingerprint", `String fingerprint;
                         "include", json_include include_dirs; "include_roots", json_roots include_dirs; "snapshot_protocol", `Int 2; "proof_policy", `String (Config.policy_name policy)]) (now () +. 5.);
     protect_close ready;
     let running = ref true in
@@ -452,15 +530,23 @@ let serve project dir socket lock path include_dirs policy ready idle =
       Fun.protect ~finally:(fun () -> protect_close client) (fun () ->
         try
           let j = parse (read_line (reader client) (now () +. 5.)) in
-          let cmd = str (member "command" j) in
+          let wire_cmd = str (member "command" j) in
+          let prefix = "env-v1:" in
+          let cmd = if String.starts_with ~prefix wire_cmd then
+              String.sub wire_cmd (String.length prefix) (String.length wire_cmd - String.length prefix)
+            else wire_cmd in
           let result = match cmd with
             | "status" ->
+                if session_fingerprint () <> fingerprint then mismatch ();
                 `Assoc ["verdict", `String "ready"; "path", `String path; "project", `String project;
+                        "fingerprint", `String fingerprint;
                         "include", json_include include_dirs; "include_roots", json_roots include_dirs; "snapshot_protocol", `Int 2; "proof_policy", `String (Config.policy_name policy);
                         "worker_pid", (match !worker with Some w -> `Int w.pid | None -> `Null);
                         "generation", `Int !generation]
             | "check" | "check-policy-v1" | "verify-project-v1" | "verify-project-policy-v1"
             | "verify-project-v2" | "verify-project-policy-v2" ->
+                if wire_cmd = cmd || member "fingerprint" j <> `String fingerprint ||
+                   session_fingerprint () <> fingerprint then mismatch ();
                 let strict = cmd = "check-policy-v1" || cmd = "verify-project-policy-v1" ||
                   cmd = "verify-project-policy-v2" in
                 if strict <> (policy = Config.Report_assumes_error) then fail "proof policy does not match running session; run norma stop first";
@@ -509,6 +595,9 @@ let serve project dir socket lock path include_dirs policy ready idle =
                      | _ -> false
                      with _ -> false in
                    let unchanged = unchanged && (try snapshot path = contents with _ -> false) in
+                   if (try session_fingerprint () <> fingerprint with _ -> true) then begin
+                     dispose (); mismatch ()
+                   end;
                    if unchanged then result
                    else (dispose (); stale_result "project sources changed during verification" result)
                  with e ->
@@ -530,13 +619,17 @@ let serve project dir socket lock path include_dirs policy ready idle =
                 `Assoc ["verdict", `String "stopped"]
             | _ -> fail "unknown command"
           in
+          let result = match result with
+            | `Assoc fields when String.starts_with ~prefix wire_cmd ->
+                `Assoc (("fingerprint", `String fingerprint) :: fields)
+            | _ -> result in
           send client result (now () +. 5.)
         with e ->
           (try send client (error (describe_exception e)) (now () +. 5.) with _ -> ()))
       end
     done)
 
-let start_service project dir socket lock path include_dirs policy =
+let start_service project dir socket lock path include_dirs policy fingerprint =
   let limit = get_timeout () in
   let idle = idle_timeout () in
   let deadline = now () +. limit in
@@ -549,7 +642,7 @@ let start_service project dir socket lock path include_dirs policy =
         let null = Unix.openfile "/dev/null" [O_RDWR] 0 in
         Unix.dup2 null Unix.stdin; Unix.dup2 null Unix.stdout; Unix.dup2 null Unix.stderr;
         if null <> Unix.stdin && null <> Unix.stdout && null <> Unix.stderr then protect_close null;
-        (try serve project dir socket lock path include_dirs policy writefd idle with e ->
+        (try serve project dir socket lock path include_dirs policy fingerprint writefd idle with e ->
            let result = match e with
              | Startup_contended -> `Assoc ["verdict", `String "error"; "message", `String "service startup lock is held";
                                            "startup_lock_contended", `Bool true]
@@ -574,7 +667,8 @@ let start_service project dir socket lock path include_dirs policy =
     else
       try
         let status = rpc_until socket (`Assoc ["command", `String "status"]) deadline in
-        if member "verdict" status = `String "ready" && member "path" status = `String path &&
+        if member "verdict" status = `String "ready" && member "fingerprint" status = `String fingerprint &&
+           member "path" status = `String path &&
            (if include_dirs = [] then member "include" status = `Null else member "include_roots" status = json_roots include_dirs) &&
            (List.length include_dirs <= 1 || member "snapshot_protocol" status = `Int 2) &&
            (member "proof_policy" status = `String (Config.policy_name policy) ||
@@ -596,11 +690,23 @@ let check_command policy include_dirs = match policy, include_dirs with
   | Config.Report_assumes_error, [_] -> "verify-project-policy-v1"
   | Config.Report_assumes_error, _ -> "verify-project-policy-v2"
 
-let auto_check project dir socket lock path include_dirs policy =
+let check_request fingerprint policy include_dirs path =
+  `Assoc ["command", `String ("env-v1:" ^ check_command policy include_dirs);
+          "fingerprint", `String fingerprint; "path", `String path;
+          "include", json_wire_include include_dirs]
+
+let check_fingerprint_result fingerprint result =
+  if member "message" result = `String "unknown command" then
+    error "running service does not support environment checks; run norma stop first"
+  else if (try session_fingerprint () <> fingerprint with _ -> true) then
+    error "toolchain or environment changed during request; run norma stop first"
+  else result
+
+let auto_check project dir socket lock path include_dirs policy fingerprint =
   let connection =
     try Ok (connect socket) with
     | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
-        let result = start_service project dir socket lock path include_dirs policy in
+        let result = start_service project dir socket lock path include_dirs policy fingerprint in
         if member "verdict" result <> `String "ready" then Error result
         else Ok (connect socket)
   in
@@ -608,8 +714,7 @@ let auto_check project dir socket lock path include_dirs policy =
   | Error result -> result
   | Ok fd -> Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
       let deadline = now () +. get_timeout () +. 10. in
-      let cmd = check_command policy include_dirs in
-      send fd (`Assoc ["command", `String cmd; "path", `String path; "include", json_wire_include include_dirs]) deadline;
+      send fd (check_request fingerprint policy include_dirs path) deadline;
       parse (read_line (reader fd) deadline))
 
 let check_caller_path original canonical result =
@@ -925,8 +1030,10 @@ let run ~json command =
         let p = target p in
         let before, config, include_dirs, policy = config_selection ~target:p ~include_arg () in
         if include_dirs <> [] && (Unix.lstat original).st_kind = S_LNK then fail "project target must not be a symlink";
-        let result = try start_service project dir socket lock p include_dirs policy
+        let fingerprint = session_fingerprint () in
+        let result = try start_service project dir socket lock p include_dirs policy fingerprint
           with e -> error (describe_exception e) in
+        let result = check_fingerprint_result fingerprint result in
         let result = check_caller_path original p result in
         let result = config_result ~target:p ~include_arg ~before ~config ~include_dirs ~policy (ensure_snapshot_protocol include_dirs (ensure_policy policy result)) in
         output result;
@@ -934,7 +1041,14 @@ let run ~json command =
     | (Status | Stop) as action ->
         let _, _, socket, _ = runtime () in
         let cmd = if action = Stop then "stop" else "status" in
+        let fingerprint = if action = Status then Some (session_fingerprint ()) else None in
         let result = rpc socket (`Assoc ["command", `String cmd]) in
+        let result = match fingerprint with
+          | Some fingerprint when member "verdict" result = `String "ready" &&
+                                  member "fingerprint" result <> `String fingerprint ->
+              error "toolchain or environment does not match running session; run norma stop first"
+          | Some fingerprint -> check_fingerprint_result fingerprint result
+          | None -> result in
         output result;
         if member "verdict" result = `String (if action = Stop then "stopped" else "ready") then 0 else 2
     | Verify (mode, p, include_arg) ->
@@ -942,18 +1056,24 @@ let run ~json command =
         let path = target p in
         let before, config, include_dirs, policy = config_selection ~target:path ~include_arg () in
         if include_dirs <> [] && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
+        let fingerprint = session_fingerprint () in
         let result = try match mode with
           | Clean ->
               let source = snapshot path in
               Clean.check ~path ~source ~timeout:(get_timeout ()) ~executable:(executable ()) ~snapshot ~include_dirs ~policy
           | Existing ->
               let _, _, socket, _ = runtime () in
-              let cmd = check_command policy include_dirs in
-              rpc socket (`Assoc ["command", `String cmd; "path", `String path; "include", json_wire_include include_dirs])
+              rpc socket (check_request fingerprint policy include_dirs path)
           | Auto ->
               let project, dir, socket, lock = runtime () in
-              auto_check project dir socket lock path include_dirs policy
+              auto_check project dir socket lock path include_dirs policy fingerprint
           with e -> error (describe_exception e) in
+        let result = check_fingerprint_result fingerprint result in
+        let result = if mode <> Clean &&
+          (member "verdict" result = `String "verified" || member "verdict" result = `String "failed") &&
+          member "fingerprint" result <> `String fingerprint then
+            error "running service did not confirm the environment fingerprint; run norma stop first"
+          else result in
         let result = check_caller_path p path result in
         let result = if include_dirs <> [] && (try (Unix.lstat p).st_kind = S_LNK with _ -> true) then
             stale_result "project target path changed during verification" result

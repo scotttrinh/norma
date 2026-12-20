@@ -119,7 +119,7 @@ class CheckCLI(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertEqual(len(received), 1)
-            self.assertEqual(json.loads(received[0])['command'], 'check')
+            self.assertEqual(json.loads(received[0])['command'], 'env-v1:check')
             self.assertFalse((self.work / 'log').exists())
         finally:
             server.close()

@@ -31,6 +31,7 @@ test: norma
 	python3 tests/test_project.py
 	python3 tests/test_multi_root.py
 	python3 tests/test_config.py
+	python3 tests/test_env_fingerprint.py
 	python3 tests/test_inspect.py
 	python3 tests/test_differential.py
 	python3 tests/test_policy.py

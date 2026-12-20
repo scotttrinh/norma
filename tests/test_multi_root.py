@@ -251,8 +251,8 @@ class MultiRootRealFStar(unittest.TestCase):
                     thread.join(timeout=12)
                     self.assertFalse(thread.is_alive(), 'legacy server did not receive all requests')
                     self.assertEqual([request['command'] for request in requests],
-                                     ['verify-project-v1', 'verify-project-v2',
-                                      'verify-project-v2', 'status'])
+                                     ['verify-project-v1', 'env-v1:verify-project-v2',
+                                      'env-v1:verify-project-v2', 'status'])
                     self.assertTrue(all(request['include'] == roots for request in requests[:3]))
                 finally:
                     socket_path.unlink(missing_ok=True)

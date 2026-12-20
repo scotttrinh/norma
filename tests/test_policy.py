@@ -15,7 +15,7 @@ class Acceptance(unittest.TestCase):
     def setUp(self):
         project = tempfile.TemporaryDirectory()
         self.addCleanup(project.cleanup)
-        self.work = Path(project.name)
+        self.work = Path(project.name).resolve()
         self.addCleanup(self.cli, 'stop')
 
     def cli(self, *args):
@@ -93,7 +93,7 @@ class Acceptance(unittest.TestCase):
             p = self.cli('check', 'Rules.fst', '--no-start', '--json')
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertEqual(json.loads(p.stdout)['verdict'], 'error')
-            self.assertEqual(requests[0]['command'], 'verify-project-policy-v1')
+            self.assertEqual(requests[0]['command'], 'env-v1:verify-project-policy-v1')
         finally:
             thread.join(timeout=5)
             sock.close()

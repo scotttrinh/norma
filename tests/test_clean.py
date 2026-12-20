@@ -201,6 +201,9 @@ class CleanCLI(unittest.TestCase):
         self.env['NORMA_TIMEOUT_MS'] = '30000'
         self.clean(0)
         status = self.run_cli('status')
+        self.assertEqual(status.returncode, 2, status.stdout + status.stderr)
+        self.env['NORMA_FSTAR'] = str(ROOT / 'tests/fake-bin/fstar.exe')
+        status = self.run_cli('status')
         self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
         self.assertEqual(json.loads(status.stdout)['worker_pid'], pid)
 

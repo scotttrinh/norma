@@ -154,6 +154,8 @@ class InspectTests(unittest.TestCase):
         self.env['NORMA_FSTAR'] = str(self.exe)
         p, _ = self.inspect()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.run_cli('status').returncode, 2)
+        self.env['NORMA_FSTAR'] = str(fake)
         after = self.run_cli('status')
         self.assertEqual(after.returncode, 0, after.stdout + after.stderr)
         self.assertEqual(json.loads(before.stdout), json.loads(after.stdout))
