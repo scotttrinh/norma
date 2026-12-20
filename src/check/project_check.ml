@@ -306,13 +306,20 @@ let source_failures ~root ~entries ~verification ~stdout ~stderr =
   let output = output_lines root entries (stdout ^ "\n" ^ stderr)
     |> List.filter_map (fun (line, is_excerpt) -> if is_excerpt then None else Some line)
     |> String.concat "\n" |> String.lowercase_ascii in
+  let dune_cd line =
+    String.starts_with ~prefix:"(cd _build/default && " line ||
+    (String.starts_with ~prefix:"(cd _build/default/" line &&
+     match Str.search_forward (Str.regexp_string " && ") line 19 with
+     | pos -> safe_relative (String.sub line 19 (pos - 19))
+     | exception Not_found -> false) in
   let known_line line =
     let line = String.trim line in
     line = "" ||
+    dune_cd line ||
     List.exists (fun prefix -> String.starts_with ~prefix line)
       ["File \""; "Error:"; "Error (warning "; "Hint:"; "Warning ";
        "* Error "; "* Warning "; "Verified module:"; "All verification conditions ";
-       "Done:"; "(cd _build/default && "; fstar ^ " "; "ocamlc "; "ocamlopt "; "ocamldep "] ||
+       "Done:"; fstar ^ " "; "ocamlc "; "ocamlopt "; "ocamldep "] ||
     Str.string_match (Str.regexp "^[0-9]+\\( |\\| error\\)") line 0 ||
     line.[0] = '-' || line.[0] = '^' || line.[0] = '|' in
   let explained = String.split_on_char '\n' (String.map (fun c -> if c = '\r' then '\n' else c) stderr)
