@@ -145,6 +145,100 @@ class ProjectCheck(unittest.TestCase):
         (self.root / 'use.ml').write_text('let f x = x + 1\nlet value = f 1 2\n')
         self.assertEqual(self.report(1)['verdict'], 'failed')
 
+    def assert_interleaved_ocaml_failure(self, source, diagnostic, expected_range, *, with_success=True):
+        (self.root / 'use.ml').write_text(source)
+        wrapper = self.tools_dir / 'dune'
+        wrapper.write_text('''\
+#!/bin/sh
+if [ "$2" = Demo.fst.checked ]; then
+  mkdir -p _build/default
+  : > _build/default/Demo.fst.checked
+  exit 0
+fi
+cat >&2 <<'EOF'
+''' + diagnostic + ('\n' + '''\
+fstar-wrapper Demo.ml
+(cd _build/default && /tmp/fstar-wrapper --codegen OCaml Demo.fst)
+Verified module: Demo
+All verification conditions discharged successfully
+    ocamldep .consumer.objs/demo.impl.d
+      ocamlc .consumer.objs/byte/demo.{cmi,cmo,cmt}''' if with_success else '') + '''
+EOF
+exit 1
+''')
+        wrapper.chmod(0o755)
+        env = self.env.copy()
+        env['PATH'] = str(self.tools_dir) + ':' + env['PATH']
+        report = self.report(1, env=env)
+        self.assertEqual(report['verdict'], 'failed')
+        self.assertEqual(len(report['diagnostics']), 1, report)
+        found = report['diagnostics'][0]
+        self.assertEqual(found['range'], {'fname': str(self.root / 'use.ml'),
+                                          'beg': expected_range[0], 'end': expected_range[1]})
+        for text in ('fstar-wrapper', 'Verified module:', 'ocamldep', 'ocamlc .consumer'):
+            self.assertNotIn(text, found['message'])
+
+    def test_interleaved_single_line_ocaml_error_with_secondary_location(self):
+        diagnostic = '''\
+      ocamlc .consumer.objs/byte/use.{cmi,cmo,cmt} (exit 2)
+(cd _build/default && /usr/bin/ocamlc -c use.ml)
+File "use.ml", line 2, characters 12-17:
+2 | let value = f 1 2
+                ^^^^^
+Error: The function f has type int -> int
+       It is applied to too many arguments
+File "use.ml", line 2, characters 16-17:
+2 | let value = f 1 2
+                    ^
+  This extra argument is not expected.'''
+        for with_success in (False, True):
+            with self.subTest(with_success=with_success):
+                self.assert_interleaved_ocaml_failure('let f x = x + 1\nlet value = f 1 2\n',
+                                                      diagnostic, ([2, 12], [2, 17]),
+                                                      with_success=with_success)
+
+    def test_interleaved_multiline_ocaml_error(self):
+        self.assert_interleaved_ocaml_failure('let x : int =\n  [ 1;\n    2 ]\n', '''\
+      ocamlc .consumer.objs/byte/use.{cmi,cmo,cmt} (exit 2)
+(cd _build/default && /usr/bin/ocamlc -c use.ml)
+File "use.ml", lines 2-3, characters 2-7:
+2 |   [ 1;
+3 |     2 ]
+Error: This expression has type int list but an expression was expected of type int''',
+                                              ([2, 2], [3, 7]))
+
+    def test_signaled_action_after_success_is_inconclusive(self):
+        (self.root / 'use.ml').write_text('let value : int = "bad"\n')
+        wrapper = self.tools_dir / 'dune'
+        env = self.env.copy()
+        env['PATH'] = str(self.tools_dir) + ':' + env['PATH']
+        for signal in ('KILL', 'TERM'):
+            for extra in ('', 'File "use.ml", line 1, characters 18-23:\nError: wrong type\n'):
+                with self.subTest(signal=signal, extra_diagnostic=bool(extra)):
+                    wrapper.write_text('''\
+#!/bin/sh
+if [ "$2" = Demo.fst.checked ]; then
+  mkdir -p _build/default
+  : > _build/default/Demo.fst.checked
+  exit 0
+fi
+cat >&2 <<'EOF'
+      ocamlc .consumer.objs/byte/use.cmo (exit 2)
+File "use.ml", line 1, characters 18-23:
+Error: wrong type
+fstar-wrapper Demo.ml
+Verified module: Demo
+      ocamlc .consumer.objs/byte/other.cmo (got signal ''' + signal + ''')
+(cd _build/default && /usr/bin/ocamlc -c other.ml)
+''' + extra + '''EOF
+exit 1
+''')
+                    wrapper.chmod(0o755)
+                    report = self.report(2, env=env)
+                    self.assertEqual(report['verdict'], 'error')
+                    self.assertTrue(any(d.get('range', {}).get('fname') == str(self.root / 'use.ml')
+                                        for d in report['diagnostics']), report)
+
     def test_ocaml_unterminated_string_is_rejected(self):
         (self.root / 'use.ml').write_text('let value = "unterminated\n')
         self.assertEqual(self.report(1)['verdict'], 'failed')
@@ -285,6 +379,15 @@ exit 1
         }))
         report = self.report(1)
         self.assertTrue(any(d.get('range', {}).get('fname') == str(proof / 'Demo.fst')
+                            for d in report['diagnostics']), report)
+
+    def test_strict_proof_under_github_actions(self):
+        (self.root / 'Demo.fst').write_text('module Demo\nlet value : bool = admit ()\n')
+        env = self.env.copy()
+        env['GITHUB_ACTIONS'] = 'true'
+        report = self.report(1, env=env)
+        self.assertEqual(report['verdict'], 'failed')
+        self.assertTrue(any(d.get('range', {}).get('fname') == str(self.root / 'Demo.fst')
                             for d in report['diagnostics']), report)
 
     def test_strict_proof_and_repair(self):

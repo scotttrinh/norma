@@ -61,7 +61,10 @@ let run_process ~root ~deadline args =
            List.iter close [out_r; out_w; err_r; err_w];
            Unix.putenv "TERM" "dumb"; Unix.putenv "NO_COLOR" "1";
            Unix.putenv "OCAML_COLOR" "never";
-           Unix.execvp "dune" (Array.of_list ("dune" :: args))
+           let env = Unix.environment () |> Array.to_list
+             |> List.filter (fun entry -> not (String.starts_with ~prefix:"GITHUB_ACTIONS=" entry))
+             |> Array.of_list in
+           Unix.execvpe "dune" (Array.of_list ("dune" :: args)) env
          with _ -> Unix._exit 127)
     | n -> n in
   close out_w; close err_w;

@@ -212,6 +212,25 @@ let output_lines root entries output =
              (line, is_excerpt) :: scan (if is_excerpt then location else None) rest) in
   scan None (String.split_on_char '\n' (String.map (fun c -> if c = '\r' then '\n' else c) output))
 
+let fstar_tool () =
+  let name = Filename.basename (Option.value (Sys.getenv_opt "FSTAR") ~default:"fstar.exe") in
+  if Filename.check_suffix name ".exe" then Filename.chop_extension name else name
+
+let action_header =
+  let failed = Str.regexp "^[ \t]*\\([^ \t]+\\)[ \t]+.* (exit \\([0-9]+\\))$" in
+  let signaled = Str.regexp "^[ \t]*\\([^ \t]+\\)[ \t]+.* (got signal .*)$" in
+  let succeeded = Str.regexp "^[ \t]*\\([^ \t]+\\)[ \t]+[^ \t]+$" in
+  fun line ->
+    if Str.string_match failed line 0 then
+      Some (Str.matched_group 1 line, `Exited (int_of_string (Str.matched_group 2 line)))
+    else if Str.string_match signaled line 0 then
+      Some (Str.matched_group 1 line, `Signaled)
+    else if Str.string_match succeeded line 0 then
+      let tool = Str.matched_group 1 line in
+      if List.mem tool [fstar_tool (); "ocamlc"; "ocamlc.opt"; "ocamlopt"; "ocamlopt.opt"; "ocamldep"; "ocamldep.opt"]
+      then Some (tool, `Succeeded) else None
+    else None
+
 let diagnostics root entries verification output =
   let fstar = Str.regexp "^\\* Error \\([0-9]+\\) at \\(.+\\)(\\([0-9]+\\),\\([0-9]+\\)-\\([0-9]+\\),\\([0-9]+\\)):" in
   let error = Str.regexp "\\bError\\(:\\| (warning [0-9]+\\)" in
@@ -228,6 +247,9 @@ let diagnostics root entries verification output =
         (match found with Some d -> d :: ds | None -> ds), errors + 1 in
   let rec loop ds errors pending = function
     | [] -> let ds, errors = flush ds errors pending in List.rev ds, errors
+    | (text, false) :: rest when Option.is_some (action_header text) ->
+        let ds, errors = flush ds errors pending in
+        loop ds errors None rest
     | (text, is_excerpt) :: rest when not is_excerpt && Str.string_match fstar text 0 ->
         let file = Str.matched_group 2 text and line = int_of_string (Str.matched_group 3 text)
         and first = int_of_string (Str.matched_group 4 text) and last_line = int_of_string (Str.matched_group 5 text)
@@ -262,23 +284,23 @@ let source_rejection = function
   | _ -> false
 
 let failed_actions output =
-  let header = Str.regexp "^[ \t]*\\([^ \t]+\\)[ \t]+.* (exit \\([0-9]+\\))$" in
   let lines = String.split_on_char '\n' (String.map (fun c -> if c = '\r' then '\n' else c) output) in
   let rec collect actions current = function
     | [] -> List.rev (match current with None -> actions | Some action -> action :: actions)
-    | line :: rest when Str.string_match header line 0 ->
-        let tool = Str.matched_group 1 line and code = int_of_string (Str.matched_group 2 line) in
-        let actions = match current with None -> actions | Some action -> action :: actions in
-        collect actions (Some (tool, code, [])) rest
     | line :: rest ->
-        collect actions (Option.map (fun (tool, code, body) -> tool, code, line :: body) current) rest in
+        (match action_header line with
+         | Some (tool, status) ->
+             let actions = match current with None -> actions | Some action -> action :: actions in
+             let current = match status with `Succeeded -> None | _ -> Some (tool, status, []) in
+             collect actions current rest
+         | None ->
+             collect actions (Option.map (fun (tool, code, body) -> tool, code, line :: body) current) rest) in
   collect [] None lines
   |> List.map (fun (tool, code, body) -> tool, code, String.concat "\n" (List.rev body))
 
 let source_failures ~root ~entries ~verification ~stdout ~stderr =
   let actions = failed_actions stderr in
-  let fstar = Filename.basename (Option.value (Sys.getenv_opt "FSTAR") ~default:"fstar.exe") in
-  let fstar = if Filename.check_suffix fstar ".exe" then Filename.chop_extension fstar else fstar in
+  let fstar = fstar_tool () in
   let contains text needle =
     try ignore (Str.search_forward (Str.regexp_string needle) text 0); true with Not_found -> false in
   let output = output_lines root entries (stdout ^ "\n" ^ stderr)
@@ -290,7 +312,7 @@ let source_failures ~root ~entries ~verification ~stdout ~stderr =
     List.exists (fun prefix -> String.starts_with ~prefix line)
       ["File \""; "Error:"; "Error (warning "; "Hint:"; "Warning ";
        "* Error "; "* Warning "; "Verified module:"; "All verification conditions ";
-       "Done:"; fstar ^ " "; "ocamlc "; "ocamlopt "; "ocamldep "] ||
+       "Done:"; "(cd _build/default && "; fstar ^ " "; "ocamlc "; "ocamlopt "; "ocamldep "] ||
     Str.string_match (Str.regexp "^[0-9]+\\( |\\| error\\)") line 0 ||
     line.[0] = '-' || line.[0] = '^' || line.[0] = '|' in
   let explained = String.split_on_char '\n' (String.map (fun c -> if c = '\r' then '\n' else c) stderr)
@@ -320,8 +342,8 @@ let source_failures ~root ~entries ~verification ~stdout ~stderr =
   String.trim stdout = "" && explained && not infrastructure && sections <> [] &&
   count = List.length all_diagnostics && count = accounted &&
   List.for_all (fun (tool, code, found, errors, explained) ->
-    let compiler = (tool = fstar && code = 1) ||
-      (List.mem tool ["ocamlc"; "ocamlc.opt"; "ocamlopt"; "ocamlopt.opt"; "ocamldep"; "ocamldep.opt"] && code = 2) in
+    let compiler = (tool = fstar && code = `Exited 1) ||
+      (List.mem tool ["ocamlc"; "ocamlc.opt"; "ocamlopt"; "ocamlopt.opt"; "ocamldep"; "ocamldep.opt"] && code = `Exited 2) in
     compiler && explained && errors > 0 && errors = List.length found &&
     List.for_all (fun d ->
       let message = match d with `Assoc fields -> List.assoc_opt "message" fields | _ -> None in
