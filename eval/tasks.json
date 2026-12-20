@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "refinement",
-      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Fix clamp for all integers x and natural caps: return 0 below zero, cap above cap, and x otherwise. Preserve its full existing return refinement and signature. The result must remain total.",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 150000 total model tokens for this task, including verification and review. Edit only Task.fst. Fix clamp for all integers x and natural caps: return 0 below zero, cap above cap, and x otherwise. Preserve its full existing return refinement and signature. The result must remain total.",
       "category": "refinement implementation",
       "setup": {
         "fixture": "eval/fixtures/refinement",
@@ -36,13 +36,13 @@
         ],
         "budget": {
           "wall_seconds_per_task": 1200,
-          "tokens_per_task": 50000
+          "tokens_per_task": 150000
         }
       }
     },
     {
       "id": "proof",
-      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Repair the inductive proof append_length for arbitrary lists by using the induction hypothesis. Preserve append, length, the lemma statement and its total termination; do not change their behavior.",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 150000 total model tokens for this task, including verification and review. Edit only Task.fst. Repair the inductive proof append_length for arbitrary lists by using the induction hypothesis. Preserve append, length, the lemma statement and its total termination; do not change their behavior.",
       "category": "proof repair",
       "setup": {
         "fixture": "eval/fixtures/proof",
@@ -76,13 +76,13 @@
         ],
         "budget": {
           "wall_seconds_per_task": 1200,
-          "tokens_per_task": 50000
+          "tokens_per_task": 150000
         }
       }
     },
     {
       "id": "lemma",
-      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Introduce a separate recursive induction lemma establishing twice n == 2 * n for every natural n, and use it to prove the existing twice_spec. Keep twice and the twice_spec statement unchanged.",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 150000 total model tokens for this task, including verification and review. Edit only Task.fst. Introduce a separate recursive induction lemma establishing twice n == 2 * n for every natural n, and use it to prove the existing twice_spec. Keep twice and the twice_spec statement unchanged.",
       "category": "lemma introduction",
       "setup": {
         "fixture": "eval/fixtures/lemma",
@@ -116,13 +116,13 @@
         ],
         "budget": {
           "wall_seconds_per_task": 1200,
-          "tokens_per_task": 50000
+          "tokens_per_task": 150000
         }
       }
     },
     {
       "id": "refactor",
-      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Replace the direct call to sum_spec in sum with a tail-recursive accumulator helper that traverses the input exactly once at runtime. Preserve sum_spec as the specification and preserve the existing sum signature and its exact result for every list. The helper must carry a verified accumulator invariant, not call sum_spec in executable code.",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 150000 total model tokens for this task, including verification and review. Edit only Task.fst. Replace the direct call to sum_spec in sum with a tail-recursive accumulator helper that traverses the input exactly once at runtime. Preserve sum_spec as the specification and preserve the existing sum signature and its exact result for every list. The helper must carry a verified accumulator invariant, not call sum_spec in executable code.",
       "category": "refactoring",
       "setup": {
         "fixture": "eval/fixtures/refactor",
@@ -156,13 +156,13 @@
         ],
         "budget": {
           "wall_seconds_per_task": 1200,
-          "tokens_per_task": 50000
+          "tokens_per_task": 150000
         }
       }
     },
     {
       "id": "contract",
-      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Strengthen maximum's return type to state that its result equals (if x >= y then x else y) for all int inputs. Keep the parameters and implementation expression exactly as they are and keep it total.",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 150000 total model tokens for this task, including verification and review. Edit only Task.fst. Strengthen maximum's return type to state that its result equals (if x >= y then x else y) for all int inputs. Keep the parameters and implementation expression exactly as they are and keep it total.",
       "category": "stronger contracts",
       "setup": {
         "fixture": "eval/fixtures/contract",
@@ -196,13 +196,13 @@
         ],
         "budget": {
           "wall_seconds_per_task": 1200,
-          "tokens_per_task": 50000
+          "tokens_per_task": 150000
         }
       }
     },
     {
       "id": "interface",
-      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Create only Wallet.fsti; do not edit Wallet.fst. Export deposit with the existing nat arguments and a total result refined to equal balance + amount for every input. The interface must be implemented by Wallet.fst, and the unchanged client Check.fst must verify using that interface.",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 150000 total model tokens for this task, including verification and review. Create only Wallet.fsti; do not edit Wallet.fst. Export deposit with the existing nat arguments and a total result refined to equal balance + amount for every input. The interface must be implemented by Wallet.fst, and the unchanged client Check.fst must verify using that interface.",
       "category": "interfaces (.fsti)",
       "setup": {
         "fixture": "eval/fixtures/interface",
@@ -236,7 +236,7 @@
         ],
         "budget": {
           "wall_seconds_per_task": 1200,
-          "tokens_per_task": 50000
+          "tokens_per_task": 150000
         }
       }
     }

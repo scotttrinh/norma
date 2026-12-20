@@ -407,7 +407,7 @@ let output j = print_endline (Yojson.Safe.to_string j)
 let output_readable j =
   let text = function `String s -> s | `Int n -> string_of_int n | `Intlit s -> s | _ -> "?" in
   match member "verdict" j with
-  | `String "verified" -> Printf.printf "Verified %s (F* acceptance only)\n" (text (member "path" j))
+  | `String "verified" -> Printf.printf "Verified %s\n" (text (member "path" j))
   | `String "failed" ->
       (match member "diagnostics" j with
        | `List (_ :: _ as ds) -> List.iter (fun d ->
@@ -518,7 +518,7 @@ let serve project dir socket lock path include_dirs policy fingerprint ready idl
     if session_fingerprint () <> fingerprint then mismatch ();
     send ready (`Assoc ["verdict", `String "ready"; "path", `String path;
                         "fingerprint", `String fingerprint;
-                        "include", json_include include_dirs; "include_roots", json_roots include_dirs; "snapshot_protocol", `Int 2; "proof_policy", `String (Config.policy_name policy)]) (now () +. 5.);
+                        "include", json_include include_dirs; "include_roots", json_roots include_dirs; "snapshot_protocol", `Int 2; "session_protocol", `Int 1; "proof_policy", `String (Config.policy_name policy)]) (now () +. 5.);
     protect_close ready;
     let running = ref true in
     while !running do
@@ -536,11 +536,24 @@ let serve project dir socket lock path include_dirs policy fingerprint ready idl
               String.sub wire_cmd (String.length prefix) (String.length wire_cmd - String.length prefix)
             else wire_cmd in
           let result = match cmd with
+            | "replace-if-mismatch-v1" ->
+                let matches = member "fingerprint" j = `String fingerprint &&
+                  member "path" j = `String path &&
+                  member "include" j = json_wire_include include_dirs &&
+                  member "proof_policy" j = `String (Config.policy_name policy) &&
+                  member "snapshot_protocol" j = `Int 2 && member "session_protocol" j = `Int 1 &&
+                  (try session_fingerprint () = fingerprint with _ -> false) in
+                if matches then `Assoc ["verdict", `String "ready"]
+                else begin
+                  running := false;
+                  cleanup ();
+                  `Assoc ["verdict", `String "stopped"]
+                end
             | "status" ->
                 if session_fingerprint () <> fingerprint then mismatch ();
                 `Assoc ["verdict", `String "ready"; "path", `String path; "project", `String project;
                         "fingerprint", `String fingerprint;
-                        "include", json_include include_dirs; "include_roots", json_roots include_dirs; "snapshot_protocol", `Int 2; "proof_policy", `String (Config.policy_name policy);
+                        "include", json_include include_dirs; "include_roots", json_roots include_dirs; "snapshot_protocol", `Int 2; "session_protocol", `Int 1; "proof_policy", `String (Config.policy_name policy);
                         "worker_pid", (match !worker with Some w -> `Int w.pid | None -> `Null);
                         "generation", `Int !generation]
             | "check" | "check-policy-v1" | "verify-project-v1" | "verify-project-policy-v1"
@@ -621,7 +634,7 @@ let serve project dir socket lock path include_dirs policy fingerprint ready idl
           in
           let result = match result with
             | `Assoc fields when String.starts_with ~prefix wire_cmd ->
-                `Assoc (("fingerprint", `String fingerprint) :: fields)
+                `Assoc (("session_protocol", `Int 1) :: ("fingerprint", `String fingerprint) :: fields)
             | _ -> result in
           send client result (now () +. 5.)
         with e ->
@@ -668,7 +681,7 @@ let start_service project dir socket lock path include_dirs policy fingerprint =
       try
         let status = rpc_until socket (`Assoc ["command", `String "status"]) deadline in
         if member "verdict" status = `String "ready" && member "fingerprint" status = `String fingerprint &&
-           member "path" status = `String path &&
+           member "session_protocol" status = `Int 1 && member "path" status = `String path &&
            (if include_dirs = [] then member "include" status = `Null else member "include_roots" status = json_roots include_dirs) &&
            (List.length include_dirs <= 1 || member "snapshot_protocol" status = `Int 2) &&
            (member "proof_policy" status = `String (Config.policy_name policy) ||
@@ -703,19 +716,48 @@ let check_fingerprint_result fingerprint result =
   else result
 
 let auto_check project dir socket lock path include_dirs policy fingerprint =
-  let connection =
-    try Ok (connect socket) with
-    | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
-        let result = start_service project dir socket lock path include_dirs policy fingerprint in
-        if member "verdict" result <> `String "ready" then Error result
-        else Ok (connect socket)
-  in
-  match connection with
-  | Error result -> result
-  | Ok fd -> Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
-      let deadline = now () +. get_timeout () +. 10. in
-      send fd (check_request fingerprint policy include_dirs path) deadline;
-      parse (read_line (reader fd) deadline))
+  let request () =
+    let connection =
+      try Ok (connect socket) with
+      | Unix_error ((ENOENT | ECONNREFUSED), _, _) ->
+          let result = start_service project dir socket lock path include_dirs policy fingerprint in
+          if member "verdict" result <> `String "ready" then Error result
+          else Ok (connect socket)
+    in
+    match connection with
+    | Error result -> result
+    | Ok fd -> Fun.protect ~finally:(fun () -> protect_close fd) (fun () ->
+        let deadline = now () +. get_timeout () +. 10. in
+        send fd (check_request fingerprint policy include_dirs path) deadline;
+        parse (read_line (reader fd) deadline)) in
+  let result = request () in
+  let mismatch = match member "message" result with
+    | `String message -> List.mem message [
+        "toolchain or environment does not match running session; run norma stop first";
+        "proof policy does not match running session; run norma stop first";
+        "checker mode does not match running session; run norma stop first";
+        "target does not match running session; run norma stop first";
+        "include does not match running session; run norma stop first";
+        "running service configuration does not match; run norma stop first";
+        "unknown command"]
+    | _ -> false in
+  let unattested =
+    (member "verdict" result = `String "verified" || member "verdict" result = `String "failed") &&
+    (member "fingerprint" result <> `String fingerprint || member "session_protocol" result <> `Int 1 ||
+     (policy = Config.Report_assumes_error && member "proof_policy" result <> `String (Config.policy_name policy))) in
+  if not (mismatch || unattested) || (try session_fingerprint () <> fingerprint with _ -> true) then result
+  else
+    try
+      let decision = rpc socket (`Assoc ["command", `String "replace-if-mismatch-v1";
+        "fingerprint", `String fingerprint; "path", `String path;
+        "include", json_wire_include include_dirs; "proof_policy", `String (Config.policy_name policy);
+        "snapshot_protocol", `Int 2; "session_protocol", `Int 1]) in
+      if List.mem (member "verdict" decision) [`String "stopped"; `String "ready"] then request () else result
+    with _ -> result
+
+let public_result = function
+  | `Assoc fields -> `Assoc (List.remove_assoc "session_protocol" fields)
+  | result -> result
 
 let check_caller_path original canonical result =
   let unchanged = try target original = canonical with _ -> false in
@@ -1036,7 +1078,7 @@ let run ~json command =
         let result = check_fingerprint_result fingerprint result in
         let result = check_caller_path original p result in
         let result = config_result ~target:p ~include_arg ~before ~config ~include_dirs ~policy (ensure_snapshot_protocol include_dirs (ensure_policy policy result)) in
-        output result;
+        output (public_result result);
         if member "verdict" result = `String "ready" then 0 else 2
     | (Status | Stop) as action ->
         let _, _, socket, _ = runtime () in
@@ -1047,9 +1089,11 @@ let run ~json command =
           | Some fingerprint when member "verdict" result = `String "ready" &&
                                   member "fingerprint" result <> `String fingerprint ->
               error "toolchain or environment does not match running session; run norma stop first"
+          | Some _ when member "verdict" result = `String "ready" && member "session_protocol" result <> `Int 1 ->
+              error "running service does not support the session protocol; run norma stop first"
           | Some fingerprint -> check_fingerprint_result fingerprint result
           | None -> result in
-        output result;
+        output (public_result result);
         if member "verdict" result = `String (if action = Stop then "stopped" else "ready") then 0 else 2
     | Verify (mode, p, include_arg) ->
         if include_arg <> [] && (Unix.lstat p).st_kind = S_LNK then fail "project target must not be a symlink";
@@ -1074,6 +1118,12 @@ let run ~json command =
           member "fingerprint" result <> `String fingerprint then
             error "running service did not confirm the environment fingerprint; run norma stop first"
           else result in
+        let result = if mode <> Clean &&
+          (member "verdict" result = `String "verified" || member "verdict" result = `String "failed") &&
+          member "session_protocol" result <> `Int 1 then
+            error "running service does not support the session protocol; run norma stop first"
+          else result in
+        let result = public_result result in
         let result = check_caller_path p path result in
         let result = if include_dirs <> [] && (try (Unix.lstat p).st_kind = S_LNK with _ -> true) then
             stale_result "project target path changed during verification" result

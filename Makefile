@@ -27,6 +27,7 @@ test: norma
 	NORMA_TEST_MODE=fake python3 tests/test_e2e.py
 	NORMA_TEST_MODE=real python3 tests/test_e2e.py
 	python3 tests/test_check.py
+	python3 tests/test_auto_replace.py
 	python3 tests/test_clean.py
 	python3 tests/test_project.py
 	python3 tests/test_multi_root.py

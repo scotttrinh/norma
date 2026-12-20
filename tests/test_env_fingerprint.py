@@ -63,7 +63,7 @@ class EnvironmentFingerprintTests(unittest.TestCase):
         return pid
 
     def assert_mismatch(self, env, pid, *, baseline_valid=True):
-        for args in (('start', self.target), ('check', self.target, '--json'),
+        for args in (('start', self.target),
                      ('check', self.target, '--json', '--no-start'), ('status',)):
             with self.subTest(args=args):
                 p = self.cli(*args, env=env)
@@ -76,6 +76,9 @@ class EnvironmentFingerprintTests(unittest.TestCase):
             self.assertEqual(json.loads(status.stdout)['worker_pid'], pid)
         else:
             os.kill(pid, 0)
+            replacement = self.cli('check', self.target, '--json', env=env)
+            self.assertEqual(replacement.returncode, 0, replacement.stdout + replacement.stderr)
+            self.assertNotEqual(json.loads(replacement.stdout)['worker_pid'], pid)
 
     def test_environment_changes_are_incompatible_and_do_not_replace_worker(self):
         pid = self.start()
@@ -207,7 +210,7 @@ class EnvironmentFingerprintTests(unittest.TestCase):
 
             def malformed_server():
                 try:
-                    for _ in range(2):
+                    for _ in range(3):
                         conn, _ = server.accept()
                         with conn, conn.makefile() as stream:
                             requests.append(json.loads(stream.readline()))
@@ -226,7 +229,8 @@ class EnvironmentFingerprintTests(unittest.TestCase):
                         self.assertNotEqual(json.loads(p.stdout).get('verdict'), 'verified')
                 thread.join(timeout=12)
                 self.assertFalse(thread.is_alive(), 'malformed daemon did not receive requests')
-                self.assertEqual(len(requests), 2)
+                self.assertEqual(len(requests), 3)
+                self.assertEqual(requests[-1]['command'], 'replace-if-mismatch-v1')
             finally:
                 socket_path.unlink(missing_ok=True)
 
@@ -246,7 +250,7 @@ class EnvironmentFingerprintTests(unittest.TestCase):
 
                 def legacy():
                     try:
-                        for _ in range(4):
+                        for _ in range(5):
                             conn, _ = server.accept()
                             with conn, conn.makefile() as stream:
                                 request = json.loads(stream.readline())
@@ -277,7 +281,8 @@ class EnvironmentFingerprintTests(unittest.TestCase):
                             self.assertNotIn('verified', p.stdout)
                     thread.join(timeout=12)
                     self.assertFalse(thread.is_alive(), 'legacy daemon did not receive requests')
-                    self.assertEqual(len(requests), 4)
+                    self.assertEqual(len(requests), 5)
+                    self.assertIn('replace-if-mismatch-v1', [request.get('command') for request in requests])
                     self.assertNotIn('check', [request.get('command') for request in requests])
                 finally:
                     socket_path.unlink(missing_ok=True)

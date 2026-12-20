@@ -90,19 +90,24 @@ class ProjectCLI(unittest.TestCase):
         (other / 'Dep.fst').write_text(DEP_POSITIVE)
         started = self.run_cli('start', 'Target.fst', '--include', 'deps')
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-        self.check(0, '--no-start')
-        for args in (('check', 'Target.fst', '--json'),
-                     ('check', 'Target.fst', '--include', 'other', '--json')):
+        initial_pid = self.check(0, '--no-start')['worker_pid']
+        for args in (('check', 'Target.fst', '--no-start', '--json'),
+                     ('check', 'Target.fst', '--include', 'other', '--no-start', '--json')):
             with self.subTest(args=args):
                 p = self.run_cli(*args)
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertNotIn(json.loads(p.stdout).get('verdict'), ('verified', 'failed'))
+        p = self.run_cli('check', 'Target.fst', '--include', 'other', '--json')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotEqual(json.loads(p.stdout)['worker_pid'], initial_pid)
         self.assertEqual(self.run_cli('stop').returncode, 0)
         standalone = self.run_cli('start', 'Target.fst')
         self.assertEqual(standalone.returncode, 0, standalone.stdout + standalone.stderr)
-        p = self.run_cli('check', 'Target.fst', '--include', 'deps', '--json')
+        p = self.run_cli('check', 'Target.fst', '--include', 'deps', '--no-start', '--json')
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertNotIn(json.loads(p.stdout).get('verdict'), ('verified', 'failed'))
+        p = self.run_cli('check', 'Target.fst', '--include', 'deps', '--json')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_symlinked_dependency_is_rejected_and_checked_files_ignored(self):
         (self.deps / 'Dep.fst.checked').write_text('not a checked module')

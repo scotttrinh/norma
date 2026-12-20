@@ -104,7 +104,7 @@ class MultiRootRealFStar(unittest.TestCase):
                 self.check(expected, '--clean')
                 first = current
 
-    def test_order_is_session_identity_and_stop_restart_changes_it(self):
+    def test_order_is_session_identity_and_auto_replaces_worker(self):
         (self.roots[0] / 'Dep.fst').write_text(POSITIVE)
         (self.roots[1] / 'Dep.fst').write_text(NEGATIVE)
         started = self.cli('start', self.target, *self.includes())
@@ -115,8 +115,7 @@ class MultiRootRealFStar(unittest.TestCase):
         reversed_roots = self.roots[::-1]
         self.assert_inconclusive(self.cli('check', self.target, *self.includes(reversed_roots),
                                           '--no-start', '--json'))
-        self.assert_inconclusive(self.cli('check', self.target, *self.includes(reversed_roots), '--json'))
-        self.assertEqual(self.cli('stop').returncode, 0)
+        self.assertEqual(json.loads(self.cli('status').stdout)['worker_pid'], first['worker_pid'])
         self.direct(0, reversed_roots)
         second = self.check(0, roots=reversed_roots)
         self.assertNotEqual(first['worker_pid'], second['worker_pid'])
@@ -211,7 +210,7 @@ class MultiRootRealFStar(unittest.TestCase):
 
                 def legacy():
                     try:
-                        for _ in range(4):
+                        for _ in range(5):
                             conn, _ = server.accept()
                             with conn, conn.makefile() as stream:
                                 request = json.loads(stream.readline())
@@ -252,7 +251,7 @@ class MultiRootRealFStar(unittest.TestCase):
                     self.assertFalse(thread.is_alive(), 'legacy server did not receive all requests')
                     self.assertEqual([request['command'] for request in requests],
                                      ['verify-project-v1', 'env-v1:verify-project-v2',
-                                      'env-v1:verify-project-v2', 'status'])
+                                      'env-v1:verify-project-v2', 'replace-if-mismatch-v1', 'status'])
                     self.assertTrue(all(request['include'] == roots for request in requests[:3]))
                 finally:
                     socket_path.unlink(missing_ok=True)

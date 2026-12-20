@@ -126,12 +126,20 @@ class ConfigTests(unittest.TestCase):
                 self.config.write_text(first)
                 p = self.run_cli('start', str(self.target))
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                pid = json.loads(self.run_cli('status').stdout)['worker_pid']
                 self.config.write_text(second)
-                for args in (('start', str(self.target)), ('check', str(self.target), '--json'),
+                for args in (('start', str(self.target)),
                              ('check', str(self.target), '--json', '--no-start')):
                     p = self.run_cli(*args)
                     self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                     self.assertIn('norma stop', p.stdout + p.stderr)
+                self.assertEqual(json.loads(self.run_cli('status').stdout)['worker_pid'], pid)
+                p = self.run_cli('check', str(self.target), '--json')
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                result = json.loads(p.stdout)
+                self.assertNotEqual(result['worker_pid'], pid)
+                self.assertEqual(result['proof_policy'],
+                                 'report_assumes_error' if second == strict else 'not_checked')
 
     def test_include_does_not_hide_a_strict_or_ambiguous_config(self):
         self.target.write_text('module Target\nlet x : int = 1\n')
@@ -218,12 +226,14 @@ class ConfigTests(unittest.TestCase):
         p = self.run_cli('start', str(self.target))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.config.write_text('{"include_dirs":[]}')
-        for args in (('start', str(self.target)), ('check', str(self.target), '--json'),
+        for args in (('start', str(self.target)),
                      ('check', str(self.target), '--json', '--no-start')):
             with self.subTest(args=args):
                 p = self.run_cli(*args)
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertIn('norma stop', p.stdout + p.stderr)
+        p = self.run_cli('check', str(self.target), '--json')
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
 
     def test_config_changes_during_clean_verification_are_stale(self):
         marker = self.work / 'ready'

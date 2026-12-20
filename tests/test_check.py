@@ -47,7 +47,7 @@ class CheckCLI(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['verdict'], 'error')
         self.assertEqual(self.run_cli('status').returncode, 2)
 
-    def test_cold_clients_converge_and_reject_other_target(self):
+    def test_cold_clients_converge_and_replace_other_target(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda _: self.run_cli('check', 'Rules.fst', '--json'), range(8)))
         for p in results:
@@ -55,11 +55,17 @@ class CheckCLI(unittest.TestCase):
         checks = [json.loads(p.stdout) for p in results]
         self.assertEqual(len({r['worker_pid'] for r in checks}), 1)
         self.assertEqual(len({r['request_id'] for r in checks}), 8)
-        (self.work / 'Other.fst').write_text('module Other\n')
-        other = self.run_cli('check', 'Other.fst', '--json')
-        self.assertEqual(other.returncode, 2, other.stdout + other.stderr)
-        self.assertNotEqual(json.loads(other.stdout)['verdict'], 'verified')
+        (self.work / 'Other.fst').write_text(VALID)
+        no_start = self.run_cli('check', 'Other.fst', '--no-start', '--json')
+        self.assertEqual(no_start.returncode, 2, no_start.stdout + no_start.stderr)
+        self.assertNotEqual(json.loads(no_start.stdout)['verdict'], 'verified')
         self.assertEqual(json.loads(self.run_cli('status').stdout)['worker_pid'], checks[0]['worker_pid'])
+        other = self.run_cli('check', 'Other.fst', '--json')
+        self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+        other_json = json.loads(other.stdout)
+        self.assertEqual(other_json['verdict'], 'verified')
+        self.assertNotEqual(other_json['worker_pid'], checks[0]['worker_pid'])
+        self.assertEqual(json.loads(self.run_cli('status').stdout)['worker_pid'], other_json['worker_pid'])
 
     def test_readable_output_and_exit_codes(self):
         p = self.run_cli('check', 'Rules.fst')
