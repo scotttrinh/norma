@@ -20,9 +20,9 @@
           sha256 = "c51cf31f46173382d4897ed63289338bef9b89b28b686b52bcaf2b77d2486512";
         };
       };
-    in {
-      devShells = builtins.mapAttrs (system: release:
+      mkToolchain = system:
         let
+          release = releases.${system};
           pkgs = nixpkgs.legacyPackages.${system};
           linux = pkgs.stdenv.hostPlatform.isLinux;
           fstar = pkgs.stdenv.mkDerivation {
@@ -51,10 +51,59 @@
               cp -R bin lib "$out/"
             '';
           };
+          ocamlDeps = with pkgs.ocamlPackages; [ ocaml findlib csexp yojson sha zarith ];
+          norma = pkgs.stdenv.mkDerivation {
+            pname = "norma";
+            version = "0.1.0";
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./dune
+                ./dune-project
+                ./src
+              ];
+            };
+            nativeBuildInputs = [ fstar pkgs.dune_3 ] ++ ocamlDeps;
+            buildPhase = ''
+              runHook preBuild
+              FSTAR=${fstar}/bin/fstar.exe dune build src/main.exe
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 _build/default/src/main.exe "$out/bin/norma"
+              runHook postInstall
+            '';
+            meta = {
+              description = "Fast, trustworthy incremental feedback for F* development";
+              mainProgram = "norma";
+            };
+          };
+        in { inherit pkgs fstar ocamlDeps norma; };
+    in {
+      packages = builtins.mapAttrs (system: _:
+        let t = mkToolchain system;
         in {
-          default = pkgs.mkShell {
-            packages = [ fstar pkgs.python3 pkgs.gnumake pkgs.dune_3 pkgs.zizmor ]
-              ++ (with pkgs.ocamlPackages; [ ocaml findlib csexp yojson sha zarith ]);
+          default = t.norma;
+          norma = t.norma;
+          fstar = t.fstar;
+        }) releases;
+
+      apps = builtins.mapAttrs (system: _:
+        let t = mkToolchain system;
+        in {
+          default = {
+            type = "app";
+            program = "${t.norma}/bin/norma";
+          };
+        }) releases;
+
+      devShells = builtins.mapAttrs (system: _:
+        let t = mkToolchain system;
+        in {
+          default = t.pkgs.mkShell {
+            packages = [ t.fstar t.pkgs.python3 t.pkgs.gnumake t.pkgs.dune_3 t.pkgs.zizmor ]
+              ++ t.ocamlDeps;
           };
         }) releases;
     };
