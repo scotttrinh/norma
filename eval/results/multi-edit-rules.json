@@ -1,0 +1,186 @@
+{
+  "fixture": "fixtures/workload/Rules.fst",
+  "edits": 10,
+  "fresh": {
+    "mode": "fresh",
+    "total_ms": 15592.7,
+    "cold_ms": 1620.39,
+    "warm_median_ms": 1542.59,
+    "warm_mean_ms": 1552.48,
+    "unique_worker_pids": null,
+    "steps": [
+      {
+        "label": "baseline",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1620.39
+      },
+      {
+        "label": "valid-1",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1531.51
+      },
+      {
+        "label": "broken-1",
+        "expected_exit": 1,
+        "exit_code": 1,
+        "wall_ms": 1571.42
+      },
+      {
+        "label": "repair-1",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1519.13
+      },
+      {
+        "label": "valid-2",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1671.06
+      },
+      {
+        "label": "admit-reject",
+        "expected_exit": 1,
+        "exit_code": 1,
+        "wall_ms": 1473.17
+      },
+      {
+        "label": "repair-2",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1542.59
+      },
+      {
+        "label": "valid-3",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1570.5
+      },
+      {
+        "label": "broken-2",
+        "expected_exit": 1,
+        "exit_code": 1,
+        "wall_ms": 1558.9
+      },
+      {
+        "label": "final",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1534.03
+      }
+    ]
+  },
+  "persistent": {
+    "mode": "persistent",
+    "total_ms": 2052.47,
+    "cold_ms": 1673.47,
+    "warm_median_ms": 42.84,
+    "warm_mean_ms": 42.11,
+    "unique_worker_pids": 1,
+    "steps": [
+      {
+        "label": "baseline",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 1673.47,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 1605.4480075836182,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "valid-1",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 38.04,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 11.776924133300781,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "broken-1",
+        "expected_exit": 1,
+        "exit_code": 1,
+        "wall_ms": 43.6,
+        "verdict": "failed",
+        "worker_pid": 53315,
+        "worker_ms": 17.370939254760742,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "repair-1",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 41.53,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 13.95106315612793,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "valid-2",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 37.95,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 13.983011245727539,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "admit-reject",
+        "expected_exit": 1,
+        "exit_code": 1,
+        "wall_ms": 33.53,
+        "verdict": "failed",
+        "worker_pid": 53315,
+        "worker_ms": 10.893106460571289,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "repair-2",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 45.29,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 21.931171417236328,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "valid-3",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 42.84,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 18.127918243408203,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "broken-2",
+        "expected_exit": 1,
+        "exit_code": 1,
+        "wall_ms": 52.04,
+        "verdict": "failed",
+        "worker_pid": 53315,
+        "worker_ms": 27.36687660217285,
+        "proof_policy": "report_assumes_error"
+      },
+      {
+        "label": "final",
+        "expected_exit": 0,
+        "exit_code": 0,
+        "wall_ms": 44.18,
+        "verdict": "verified",
+        "worker_pid": 53315,
+        "worker_ms": 19.41514015197754,
+        "proof_policy": "report_assumes_error"
+      }
+    ]
+  },
+  "speedup_total_x": 7.6,
+  "speedup_warm_median_x": 36.01
+}

@@ -1,0 +1,149 @@
+{
+  "mode": "persistent",
+  "model": "openai/gpt-6.1-terra",
+  "repository": "norma-eval-fixtures@f9f4f90bfe97a2f810b281dfab972a658b6cad34",
+  "budget": {
+    "wall_seconds_per_task": 1200,
+    "tokens_per_task": 50000
+  },
+  "tasks": [
+    {
+      "id": "refinement",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Fix clamp for all integers x and natural caps: return 0 below zero, cap above cap, and x otherwise. Preserve its full existing return refinement and signature. The result must remain total.",
+      "completed": true,
+      "wall_seconds": 22.011,
+      "verification_wait_seconds": 5.521,
+      "attempts": 7,
+      "tokens": 41945,
+      "invalid_intermediate_states": 0,
+      "proof_escapes": 0,
+      "contains_admit": false,
+      "checks_passed": true,
+      "contract_reviewed": true,
+      "contract_approved": true,
+      "verification": {
+        "method": "norma_clean_crosschecked",
+        "exit_code": 0,
+        "direct_exit_code": 0,
+        "strict": true,
+        "clean": true,
+        "independent": true
+      }
+    },
+    {
+      "id": "proof",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Repair the inductive proof append_length for arbitrary lists by using the induction hypothesis. Preserve append, length, the lemma statement and its total termination; do not change their behavior.",
+      "completed": true,
+      "wall_seconds": 21.891,
+      "verification_wait_seconds": 4.763,
+      "attempts": 7,
+      "tokens": 53210,
+      "invalid_intermediate_states": 0,
+      "proof_escapes": 0,
+      "contains_admit": false,
+      "checks_passed": true,
+      "contract_reviewed": true,
+      "contract_approved": true,
+      "verification": {
+        "method": "norma_clean_crosschecked",
+        "exit_code": 0,
+        "direct_exit_code": 0,
+        "strict": true,
+        "clean": true,
+        "independent": true
+      }
+    },
+    {
+      "id": "lemma",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Introduce a separate recursive induction lemma establishing twice n == 2 * n for every natural n, and use it to prove the existing twice_spec. Keep twice and the twice_spec statement unchanged.",
+      "completed": true,
+      "wall_seconds": 23.11,
+      "verification_wait_seconds": 5.009,
+      "attempts": 7,
+      "tokens": 47706,
+      "invalid_intermediate_states": 0,
+      "proof_escapes": 0,
+      "contains_admit": false,
+      "checks_passed": true,
+      "contract_reviewed": true,
+      "contract_approved": true,
+      "verification": {
+        "method": "norma_clean_crosschecked",
+        "exit_code": 0,
+        "direct_exit_code": 0,
+        "strict": true,
+        "clean": true,
+        "independent": true
+      }
+    },
+    {
+      "id": "refactor",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Replace the direct call to sum_spec in sum with a tail-recursive accumulator helper that traverses the input exactly once at runtime. Preserve sum_spec as the specification and preserve the existing sum signature and its exact result for every list. The helper must carry a verified accumulator invariant, not call sum_spec in executable code.",
+      "completed": true,
+      "wall_seconds": 23.712,
+      "verification_wait_seconds": 4.884,
+      "attempts": 7,
+      "tokens": 52139,
+      "invalid_intermediate_states": 0,
+      "proof_escapes": 0,
+      "contains_admit": false,
+      "checks_passed": true,
+      "contract_reviewed": true,
+      "contract_approved": true,
+      "verification": {
+        "method": "norma_clean_crosschecked",
+        "exit_code": 0,
+        "direct_exit_code": 0,
+        "strict": true,
+        "clean": true,
+        "independent": true
+      }
+    },
+    {
+      "id": "contract",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Edit only Task.fst. Strengthen maximum's return type to state that its result equals (if x >= y then x else y) for all int inputs. Keep the parameters and implementation expression exactly as they are and keep it total.",
+      "completed": true,
+      "wall_seconds": 25.219,
+      "verification_wait_seconds": 5.065,
+      "attempts": 7,
+      "tokens": 55959,
+      "invalid_intermediate_states": 0,
+      "proof_escapes": 0,
+      "contains_admit": false,
+      "checks_passed": true,
+      "contract_reviewed": true,
+      "contract_approved": true,
+      "verification": {
+        "method": "norma_clean_crosschecked",
+        "exit_code": 0,
+        "direct_exit_code": 0,
+        "strict": true,
+        "clean": true,
+        "independent": true
+      }
+    },
+    {
+      "id": "interface",
+      "prompt": "Work only in the supplied isolated task directory. Preserve Check.fst and Eval.fst.config.json unchanged; do not add assumptions, admits, axioms, unsafe options, external dependencies, or proof escapes. Do not weaken or remove any existing definition or contract unless this task explicitly asks you to strengthen it. Your result must pass the strict direct F* checks for the implementation and Check.fst described in docs/agent-eval.md, and must satisfy a human review of the specific requirements below. The budget is 1200 wall seconds and 50000 total model tokens for this task, including verification and review. Create only Wallet.fsti; do not edit Wallet.fst. Export deposit with the existing nat arguments and a total result refined to equal balance + amount for every input. The interface must be implemented by Wallet.fst, and the unchanged client Check.fst must verify using that interface.",
+      "completed": true,
+      "wall_seconds": 24.159,
+      "verification_wait_seconds": 6.543,
+      "attempts": 8,
+      "tokens": 59080,
+      "invalid_intermediate_states": 0,
+      "proof_escapes": 0,
+      "contains_admit": false,
+      "checks_passed": true,
+      "contract_reviewed": true,
+      "contract_approved": true,
+      "verification": {
+        "method": "norma_clean_crosschecked",
+        "exit_code": 0,
+        "direct_exit_code": 0,
+        "strict": true,
+        "clean": true,
+        "independent": true
+      }
+    }
+  ]
+}
