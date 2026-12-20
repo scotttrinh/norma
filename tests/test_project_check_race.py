@@ -70,6 +70,8 @@ interpose[] __attribute__((section("__DATA,__interpose"))) = {
   { (const void *)hooked_read, (const void *)read }
 };
 #else
+__attribute__((constructor))
+static void clear_preload(void) { unsetenv("LD_PRELOAD"); }
 ssize_t read(int fd, void *buf, size_t size) { return hooked_read(fd, buf, size); }
 #endif
 '''
