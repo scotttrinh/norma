@@ -18,7 +18,7 @@ class ProjectCLI(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='norma-project-')
         self.addCleanup(self.temp.cleanup)
-        self.work = Path(self.temp.name)
+        self.work = Path(self.temp.name).resolve()
         self.deps = self.work / 'deps'
         self.deps.mkdir()
         self.target = self.work / 'Target.fst'
@@ -160,6 +160,11 @@ class ProjectCLI(unittest.TestCase):
         dep = self.deps / 'Dep.fst'
         for kind in ('case', 'hardlink', 'directory', 'fifo'):
             with self.subTest(kind=kind):
+                if kind == 'case':
+                    with tempfile.TemporaryDirectory(dir=self.work) as probe:
+                        (Path(probe) / 'CaseProbe').touch()
+                        if (Path(probe) / 'caseprobe').exists():
+                            self.skipTest('filesystem is case-insensitive')
                 extra = self.deps / ('dep.fst' if kind == 'case' else 'Extra.fst')
                 if kind == 'case':
                     extra.write_text(DEP_POSITIVE)

@@ -15,7 +15,7 @@ class ProjectCorpus(unittest.TestCase):
     def project(self, directory, target, dependency):
         project = tempfile.TemporaryDirectory(prefix='norma-upstream-')
         self.addCleanup(project.cleanup)
-        self.work = Path(project.name)
+        self.work = Path(project.name).resolve()
         self.addCleanup(self.command, CLI, 'stop')
         self.makefile = EXAMPLES / directory / 'Makefile'
         self.target = self.work / target
@@ -50,7 +50,7 @@ class ProjectCorpus(unittest.TestCase):
         upstream = EXAMPLES.parent / 'tests/incl'
         project = tempfile.TemporaryDirectory(prefix='norma-hierarchy-')
         self.addCleanup(project.cleanup)
-        self.work = Path(project.name) / ('hierarchical.' + kind)
+        self.work = Path(project.name).resolve() / ('hierarchical.' + kind)
         shutil.copytree(upstream / self.work.name, self.work)
         shutil.copyfile(upstream / 'Makefile.sub', self.work.parent / 'Makefile.sub')
         self.addCleanup(self.command, CLI, 'stop')
@@ -69,7 +69,7 @@ class ProjectCorpus(unittest.TestCase):
 
     def test_upstream_ordered_roots_and_cross_directory_imports(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.work = Path(tmp)
+            self.work = Path(tmp).resolve()
             project = self.work / 'dsls'
             shutil.copytree(EXAMPLES / 'dsls', project)
             target = 'dsls/stlc/STLC.Infer.fst'
@@ -113,7 +113,7 @@ class ProjectCorpus(unittest.TestCase):
 
     def test_hacl_editor_config_and_sibling_interface(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.work = Path(tmp)
+            self.work = Path(tmp).resolve()
             project = self.work / 'hacl'
             shutil.copytree(EXAMPLES.parent / 'tests/hacl', project)
             target = 'hacl/Lib.LoopCombinators.fst'

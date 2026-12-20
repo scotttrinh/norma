@@ -23,7 +23,7 @@ class MultiRootRealFStar(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='norma-multi-root-')
         self.addCleanup(temp.cleanup)
-        self.work = Path(temp.name)
+        self.work = Path(temp.name).resolve()
         (self.work / '.git').mkdir()
         self.roots = [self.work / 'first', self.work / 'second']
         for root in self.roots:

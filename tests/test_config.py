@@ -14,7 +14,7 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='norma-config-')
         self.addCleanup(self.temp.cleanup)
-        self.work = Path(self.temp.name)
+        self.work = Path(self.temp.name).resolve()
         (self.work / '.git').mkdir()
         self.target = self.work / 'Target.fst'
         self.target.write_text('module Target\nlet x : nat = Dep.value\n')
