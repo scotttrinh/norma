@@ -50,6 +50,7 @@ jobs:
           ./dev/shell -c make
           ./dev/shell -c norma check --json
       - name: Verify proofs and run integration tests
+        id: integration_tests
         run: nix develop --no-update-lock-file -c make test
       - name: Check extraction and OCaml caller breakage
         run: nix develop --no-update-lock-file -c make extraction-bench SAMPLES=1 > extraction.json
@@ -61,8 +62,11 @@ jobs:
       - name: Compare incremental and clean checks over 1,000 edit sequences
         id: gate
         run: nix develop --no-update-lock-file -c make gate
+      - name: Compare multi-file checks against fresh F* builds
+        id: multi_file_gate
+        run: nix develop --no-update-lock-file -c make multi-file-gate
       - uses: actions/upload-artifact@v7.0.2
-        if: failure() && steps.gate.outcome == 'failure'
+        if: failure() && (steps.integration_tests.outcome == 'failure' || steps.gate.outcome == 'failure' || steps.multi_file_gate.outcome == 'failure')
         with:
           name: norma-check-repros
           path: gate-artifacts/

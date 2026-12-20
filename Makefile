@@ -36,6 +36,7 @@ test: norma
 	python3 tests/test_differential.py
 	python3 tests/test_policy.py
 	python3 tests/gate_test.py
+	python3 tests/multi_file_gate_test.py
 	python3 tests/test_path_identity.py
 	python3 tests/test_solver_failure.py
 	python3 tests/test_idle.py
@@ -54,6 +55,10 @@ GATE_JOBS ?= 2
 .PHONY: gate
 gate: norma
 	python3 tests/gate.py --seed 12 --count 1000 --jobs $(GATE_JOBS)
+
+.PHONY: multi-file-gate
+multi-file-gate: norma
+	python3 tests/multi_file_gate.py --seed 12 --count 24 --jobs $(GATE_JOBS)
 
 clean:
 	dune clean
